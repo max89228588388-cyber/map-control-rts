@@ -1,0 +1,559 @@
+{
+  "cues": [
+    {
+      "id": "musket_single",
+      "batch": "A",
+      "first_pass": true
+    },
+    {
+      "id": "musket_volley",
+      "batch": "A",
+      "first_pass": true
+    },
+    {
+      "id": "musket_far",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "jaeger_single",
+      "batch": "A",
+      "first_pass": true
+    },
+    {
+      "id": "grenadier_single",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "musket_raise",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "musket_lock",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "musket_pouch",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "musket_rod",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "musket_ready",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "cannon_fire",
+      "batch": "A",
+      "first_pass": true
+    },
+    {
+      "id": "cannon_far",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "cannon_recoil",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "cannon_roll",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "cannon_stop",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "cannon_sponge",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "cannon_pouch",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "cannon_ball_load",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "cannon_ram",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "cannon_return",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "ball_pass",
+      "batch": "A",
+      "first_pass": true
+    },
+    {
+      "id": "ball_earth",
+      "batch": "A",
+      "first_pass": true
+    },
+    {
+      "id": "ball_wood",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "ball_stone",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "bullet_pass",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "bullet_earth",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "bullet_wood",
+      "batch": "A",
+      "first_pass": true
+    },
+    {
+      "id": "bullet_tree",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "bullet_stone",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "bullet_cloth",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "bullet_armor",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "cover_settle",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "bayonet_fix",
+      "batch": "A",
+      "first_pass": true
+    },
+    {
+      "id": "bayonet_off",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "bayonet_thrust",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "bayonet_hit",
+      "batch": "A",
+      "first_pass": true
+    },
+    {
+      "id": "pike_thrust",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "pike_hit",
+      "batch": "A",
+      "first_pass": true
+    },
+    {
+      "id": "haft_block",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "steel_parry",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "dagger_hit",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "attack_effort",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "pain_short",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "fall_body",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "fall_armor",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "charge_voices",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "squad_march",
+      "batch": "A",
+      "first_pass": true
+    },
+    {
+      "id": "squad_run",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "step_grass",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "step_dirt",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "step_road",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "step_snow",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "kit_move",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "squad_halt",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "ui_click",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "ui_select",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "ui_order",
+      "batch": "A",
+      "first_pass": true
+    },
+    {
+      "id": "ui_attack",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "ui_hold",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "ui_retreat",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "ui_error",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "ui_pause",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "ui_resume",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "ui_place",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "victory",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "defeat",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "draw",
+      "batch": "A",
+      "first_pass": false
+    },
+    {
+      "id": "wind_field",
+      "batch": "B",
+      "first_pass": false
+    },
+    {
+      "id": "leaves",
+      "batch": "B",
+      "first_pass": false
+    },
+    {
+      "id": "brook",
+      "batch": "B",
+      "first_pass": false
+    },
+    {
+      "id": "lark",
+      "batch": "B",
+      "first_pass": false
+    },
+    {
+      "id": "thrush",
+      "batch": "B",
+      "first_pass": false
+    },
+    {
+      "id": "wind_snow",
+      "batch": "B",
+      "first_pass": false
+    },
+    {
+      "id": "storm",
+      "batch": "B",
+      "first_pass": false
+    },
+    {
+      "id": "thunder",
+      "batch": "B",
+      "first_pass": false
+    },
+    {
+      "id": "bow_release",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "arrow_pass",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "arrow_hit",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "sword_swing",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "sword_block",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "siege_hit",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "hoof_dirt",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "hoof_road",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "horse_call",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "horse_startle",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "cart_wheel",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "scout_warning",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "wave_signal",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "drum_warning",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "wood_chop",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "stone_mine",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "gold_mine",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "food_gather",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "hammer_build",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "paving",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "paving_done",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "delivery",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "trade",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "build_ready",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "upgrade_ready",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "recruit",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "collapse",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "bell_hall",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "bell_news",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "bell_alarm",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "bell_feast",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "fire_loop",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "water_douse",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "smithy",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "mill",
+      "batch": "C",
+      "first_pass": false
+    },
+    {
+      "id": "market",
+      "batch": "C",
+      "first_pass": false
+    }
+  ]
+}

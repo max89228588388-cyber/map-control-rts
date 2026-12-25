@@ -1,0 +1,35 @@
+# Generated builds, local tests and downloads
+node_modules/
+output/
+.playwright-cli/
+tools/desktop/build/
+dist/
+*.exe
+*.zip
+*.nupkg
+*.log
+*.tmp
+__pycache__/
+*.py[cod]
+.venv/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Keep credentials and player data local
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.key
+*.ppk
+*.sqlite*
+*.db
+*.db-*
+*.bak
+*.sql
+*.tar
+*.tgz
+*.tar.gz

@@ -1,0 +1,25 @@
+{
+  "name": "map-control-rts",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Контроль карты — одиночная стратегия в реальном времени",
+  "engines": {
+    "node": "^22.12.0 || >=24.0.0"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "node tools/build.mjs",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --test --test-concurrency=3",
+    "check:units": "node tools/check-units.mjs",
+    "offline": "npm run build && node tools/bot-desktop/pack.mjs dist"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "playwright": "1.58.2",
+    "vite": "7.3.1"
+  }
+}

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Позы новых бойцов — рабочий стенд</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#abbcc0}
+  canvas{display:block;width:100%;height:100%}
+  #labels{position:fixed;left:0;right:0;bottom:12px;display:flex;justify-content:center;gap:0;color:#132322;
+    font:600 15px system-ui,sans-serif;pointer-events:none;text-shadow:0 0 6px #fff,0 0 2px #fff}
+  #labels span{width:var(--step);text-align:center}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="labels"></div>
+<script type="module">
+// Stand for tuning the musket drill outside the game: the production renderer,
+// lights and camera of the range, soldiers frozen at a chosen moment. Part of the
+// venets-units skill; see SKILL.md there.
+//   http://127.0.0.1:5173/.agents/skills/venets-units/scripts/soldier-poses.html?poses=carry,walk,aim,fire&at=1.7
+// Имена поз — ключи объекта drill ниже; at замораживает кадр на нужной секунде.
+import * as T from 'three/webgpu'
+import {makeRenderer} from '../../../../src/view.js'
+import {loadSoldierNext} from '../../../../src/soldier-next.js'
+import {RELOAD} from '../../../../src/soldier-poses.js'
+
+const query=new URLSearchParams(location.search)
+const unit=query.get('unit')==='pikener'?'veteran':query.get('unit')??'musketeer'                 // which soldier the stand shows
+const isPike=unit==='veteran'
+if(!['musketeer','jaeger','grenadier','veteran'].includes(unit))throw Error('Неизвестная модель '+unit)
+const names=(query.get('poses')??(isPike?'carry,walk,aim,thrust':'carry,walk,aim,fire,load,ready')).split(',')
+const at=+(query.get('at')??1.7), speed=+(query.get('speed')??.83)
+if(!Number.isFinite(at)||at<0||at>60||names.length>24)throw Error('На стенде доступно до 24 поз и до 60 секунд')
+const span=+(query.get('span')??8.6), yaw=+(query.get('yaw')??.34), pitch=+(query.get('pitch')??.6+(span-14)*.0085),
+  face=+(query.get('face')??-.63)
+const groundY=()=>0
+// What each soldier is ordered to do at a moment of its own timeline. The shot
+// lands when the windup runs out and the cooldown starts; each pose fires at its
+// own moment so that at `at` it shows the intended phase.
+const drill={
+  carry:()=>({anim:'idle'}),
+  walk:t=>({anim:'walk',forward:speed*Math.min(t,at)}),
+  aim:()=>({anim:'attack',windup:.3}),
+  fire:t=>t<at-.07?{anim:'attack',windup:.3}:{anim:'attack',windup:0,cd:RELOAD},
+  load:t=>t<at-1.5?{anim:'attack',windup:.3}:{anim:'attack',windup:0,cd:RELOAD-1.5},
+  ramrod:()=>({anim:'attack',windup:0,cd:RELOAD-5}),
+  ready:t=>t<at-8.3?{anim:'attack',windup:.3}:{anim:'attack',windup:0,cd:RELOAD-8.3},
+  // Pikener: the brace holds through the strike, the lunge lands at `at`.
+  thrust:t=>t<at-.07?{anim:'attack',windup:.3}:{anim:'attack',windup:0,cd:1.4}
+}
+const scene=new T.Scene()
+scene.background=new T.Color(0xabbcc0)
+scene.add(new T.HemisphereLight(0xe4f0ff,0xa99c7d,1.67))
+const light=new T.DirectionalLight(0xffe0ad,2.95)
+light.castShadow=true
+light.shadow.mapSize.set(2048,2048)
+light.shadow.bias=-.00021
+light.shadow.normalBias=.045
+light.shadow.radius=1.45
+scene.add(light,light.target)
+const rim=new T.DirectionalLight(0xd0e7ff,.63)
+rim.position.set(1,1,-2)
+scene.add(rim)
+const land=new T.Mesh(new T.PlaneGeometry(80,80),new T.MeshStandardMaterial({color:0x6d6c66}))
+land.rotation.x=-Math.PI/2
+land.receiveShadow=true
+scene.add(land)
+
+const renderer=await makeRenderer(document.getElementById('stage'))
+const soldiers=await loadSoldierNext(scene,unit)
+const width=span*innerWidth/innerHeight, step=Math.min(1.75,width/names.length)
+const units=names.map((name,i)=>({id:i+1,team:0,variant:unit,type:isPike?'pikeman':'musketeer',look:'next',label:name,
+  home:[(i-(names.length-1)/2)*step*Math.cos(yaw),-(i-(names.length-1)/2)*step*Math.sin(yaw)],x:0,z:0,angle:yaw+face,anim:'idle'}))
+for(const u of units){
+  if(!Object.hasOwn(drill,u.label))throw Error('Неизвестная поза '+u.label)
+  const label=document.createElement('span')
+  label.textContent=u.label
+  document.getElementById('labels').append(label)
+}
+document.getElementById('labels').style.setProperty('--step',step*innerHeight/span+'px')
+const camera=new T.OrthographicCamera(-width/2,width/2,span/2,-span/2,.1,230)
+const sy=Math.sin(pitch),cy=Math.cos(pitch),s=Math.sin(yaw),c=Math.cos(yaw)
+camera.position.set(s*cy*108,108*sy,c*cy*108)
+camera.lookAt(0,.9,0)
+camera.updateProjectionMatrix()
+camera.updateMatrixWorld()
+const shadow=light.shadow.camera, D=Math.max(12,Math.ceil(Math.hypot(width,span/sy)/2+2))
+Object.assign(shadow,{left:-D,right:D,top:D,bottom:-D,near:1,far:240})
+shadow.updateProjectionMatrix()
+light.target.position.set(0,0,0)
+light.position.set(-30,46,22)
+
+function frame(time,render=true){
+  for(const unit of units){
+    const order=drill[unit.label](time)
+    unit.anim=order.anim
+    unit.windup=order.windup??0
+    unit.cd=order.cd??0
+    const travel=order.forward??0
+    unit.x=unit.home[0]+Math.sin(unit.angle)*travel
+    unit.z=unit.home[1]+Math.cos(unit.angle)*travel
+  }
+  soldiers.sync(units,time,1/60,groundY)
+  if(render)renderer.render(scene,camera)
+}
+for(let t=1/60;t<at-1e-6;t+=1/60)frame(t,false)
+frame(at)
+addEventListener('resize',()=>frame(at))
+window.stand={frame,units,soldiers,renderer,scene,camera}
+</script>
+</body>
+</html>

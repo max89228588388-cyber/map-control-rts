@@ -4,6 +4,8 @@
 
 **[Играть в браузере без установки](https://reduty-rts.burblingfrost16.chatgpt.site/)** · [Последний выпуск](https://github.com/max89228588388-cyber/map-control-rts/releases/latest)
 
+[Изучить код](src/) · [Скачать проект целиком](https://github.com/max89228588388-cyber/map-control-rts/archive/refs/heads/main.zip) · [Навык создания юнитов для Codex](.agents/skills/venets-units/SKILL.md)
+
 ## Скачать игру
 
 | Платформа | Скачать | Как запустить |
@@ -25,3 +27,53 @@
 4. Для охраны выберите пикенёров, нажмите **A** и укажите своих стрелков. Чтобы снять охрану, снова нажмите **A**.
 
 **Z** отправляет отряд в лагерь на пополнение. **H** выбирает штаб. Полный экран включается клавишей **F11** в Windows и сочетанием **⌥ Return** на Mac.
+
+
+[Подробные правила боя, команды и горячие клавиши](docs/control.md)
+
+## Запуск из исходников
+
+В папке [src](src/) находятся игровой код и интерфейс. В [art](art/) лежат модели, анимации, текстуры и звуки. Репозиторий содержит всё необходимое для сборки одиночного боя с ботом из выпуска 1.0.0.
+
+Скачайте [ZIP с исходниками](https://github.com/max89228588388-cyber/map-control-rts/archive/refs/heads/main.zip) и распакуйте его или клонируйте репозиторий. Установите Node.js 22.12 или новее в ветке 22 либо Node.js 24. Из корня проекта выполните
+
+```sh
+npm ci
+npm run dev
+```
+
+Откройте адрес, который напечатает Vite. Обычно это [127.0.0.1:5173](http://127.0.0.1:5173/). Для первого запуска нужны интернет для установки зависимостей и браузер с аппаратным ускорением.
+
+| Команда | Результат |
+| --- | --- |
+| `npm test` | Тесты симуляции, бота, интерфейса, моделей и звуков |
+| `npm run check:units` | Проверка хвата, поз с оружием и контакта всех четырёх моделей пехоты с землёй |
+| `npm run build` | Статический сайт в `dist/`. Для просмотра запустите `npm run preview` |
+| `npm run offline` | Автономный файл `output/desktop-release/stage/index.html`, который можно открыть двойным щелчком |
+
+## Создание юнитов
+
+[Навык `venets-units`](.agents/skills/venets-units/SKILL.md) описывает, как собрать модель в Blender, сделать текстуры, настроить хват оружия и анимацию, а затем добавить бойца в игру. В комплекте есть справочник, проверочные скрипты и стенд с игровыми моделями.
+
+![Мушкетёр на стенде. Перенос оружия, прицеливание, работа с патроном и шомполом.](docs/musketeer-poses.png)
+
+Навык уже лежит в `.agents/skills/venets-units/`. Откройте корень проекта в Codex и попробуйте такой запрос
+
+> $venets-units Покажи, как изменить форму шляпы мушкетёра. Собери пробную модель в output, сравни её с исходной на стенде и проверь, что поля шляпы не закрывают прицел.
+
+Если нужен [только архив навыка](https://github.com/max89228588388-cyber/map-control-rts/releases/download/v1.0.0/venets-units.zip), распакуйте папку `venets-units` в `.agents/skills/` этого проекта. Сценарии используют файлы из `src/` и `art/`.
+
+Чтобы посмотреть готовые позы без Blender и Codex, запустите `npm run dev` и откройте [стенд мушкетёра](http://127.0.0.1:5173/.agents/skills/venets-units/scripts/soldier-poses.html?unit=musketeer&poses=carry,aim,load,ramrod&span=4.6&pitch=.2&face=-.4) или [стенд пикенёра](http://127.0.0.1:5173/.agents/skills/venets-units/scripts/soldier-poses.html?unit=veteran&poses=carry,walk,aim,thrust&span=5&face=-.8). Если Vite выбрал другой порт, поменяйте его в ссылке. Экспорт пехоты проверен в Blender 5.2. Для повторной сборки детализированных атласов нужен Google Chrome.
+
+## Сборка приложений
+
+Сначала выполните `npm ci` и `npm run offline`. Сценарии в [tools/bot-desktop](tools/bot-desktop/) используют Python 3 и системные утилиты macOS. Установите инструменты разработчика Xcode с компилятором Swift.
+
+- Для универсальной версии macOS выполните `python3 tools/bot-desktop/build.py mac`.
+- Для Windows x64 на Mac с Apple Silicon выполните `python3 tools/bot-desktop/toolchain.py`, затем `python3 tools/bot-desktop/build.py windows`. Первый сценарий загружает инструменты Microsoft и проверяет контрольные суммы.
+
+Готовые файлы появятся в `output/desktop-release/release/`.
+
+## Использованные материалы
+
+Игра использует [Three.js](THREE-LICENSE.txt), клипы Quaternius Universal Animation Library и [записи звуков боя с Freesound](art/battle-sfx/SOURCES.md). В репозитории сохранены сведения об этих материалах и их источниках.

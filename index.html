@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Контроль карты · Бой с ботом</title><meta name="description" content="Командуй пехотой, конницей и артиллерией. Захвати точки снабжения и разгроми лагерь противника. Для игры нужны мышь и клавиатура."><meta name="theme-color" content="#07131e"><meta name="robots" content="noindex,nofollow">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23132841' d='M0 0H32V32H0Z'/%3E%3Cpath fill='%23ffcf78' d='M16 0L19 12L27 5L21 14L32 16L21 18L27 27L19 21L16 32L13 21L5 27L11 18L0 16L11 14L5 5L13 12Z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+  <canvas id="world" aria-label="Поле битвы"></canvas>
+  <canvas id="fx"></canvas>
+  <div id="game" hidden>
+    <div id="resources" class="metal"></div>
+    <div id="journal" class="metal"></div>
+    <div id="civic"></div>
+    <div id="tools" class="metal"></div>
+    <div id="alert"></div>
+    <div id="flashes"></div>
+    <div id="mapframe" class="metal"><canvas id="map" width="480" height="420" aria-label="Мини-карта"></canvas></div>
+    <div id="shortcuts" class="metal"></div>
+    <div id="panel" class="metal"></div>
+    <div id="tip" class="metal" hidden></div>
+    <div id="stats" hidden></div>
+  </div>
+  <div id="menu"><div id="sky"></div><div id="dust"></div><div id="front"><div class="boot" role="status">Загрузка игры<div class="load"></div><noscript>Для игры включите JavaScript.</noscript></div></div></div>
+  <div id="veil" hidden><section id="modal" class="metal"></section></div>
+  <script type="module" src="./src/main.js"></script>
+</body></html>
