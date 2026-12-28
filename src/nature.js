@@ -6,7 +6,7 @@ import {canvas} from './terrain.js'
 import {coverPoint} from './cover-geometry.js'
 const {cos,sin:s,PI}=Math,tau=PI*2
 const up=new T.Vector3(0,1,0),white=new T.Color(0xffffff)
-class Sculpt{
+export class Sculpt{
   pos=[];col=[];uv=[];idx=[];normal=[]
   patch(points,c,norms,coords){
     const j=this.pos.length/3, col=c.isColor?c:new T.Color(c)

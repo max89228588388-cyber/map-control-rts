@@ -5,11 +5,12 @@ import {SUPPORT,MAX_COMPANIES,COMPANY_SIZE} from '../src/control-rules.js'
 import {rearArea,safeRoute,CART_CAPACITY,RECOVERY} from '../src/control-medical.js'
 import {controlBot} from '../src/control-bot.js'
 import {centre,distance,offset} from '../src/range-tactics.js'
+import {GUN} from '../src/battery.js'
 import {livingCrew,positionCrew} from '../src/range-crew.js'
 import {applyFrame} from '../src/duel-client.js'
 import {frame} from '../tools/duel-rooms.mjs'
 
-const make=(roll=.1)=>new ControlGame({bots:[false,false],random:()=>roll})
+const make=(roll=.1)=>new ControlGame({startingSupply:false,bots:[false,false],random:()=>roll})
 function run(g,seconds){
   for(let i=0;i<Math.round(seconds*30);i++){g.tick(1/30);g.events.length=0}
 }
@@ -30,8 +31,8 @@ const action=(g,cart,action)=>g.command(cart.team,{ids:[cart.id],action})
 
 test('support uses the same queue and stock, even with ten combat slots committed',()=>{
   const g=make(),s=g.stock[0]
-  s.men=900
-  for(let i=0;i<MAX_COMPANIES-1;i++)g.muster(0,'fieldgun')
+  s.men=900;s.horses=9
+  for(let i=0;i<MAX_COMPANIES-1;i++)g.muster(0,'hussar')
   assert.equal(g.recruit(0,'musketeer'),'')
   assert.match(g.recruit(0,'musketeer'),/Предел/)
   const before={...s}
@@ -42,9 +43,9 @@ test('support uses the same queue and stock, even with ten combat slots committe
     assert.deepEqual(s,before)
   }
   for(const role of Object.keys(SUPPORT))assert.equal(g.recruit(0,role),'')
-  run(g,42)
+  run(g,55)
   assert.equal(g.army(0).length,10)
-  assert.equal(g.army(0,true).length,13)
+  assert.equal(g.army(0,true).length,14)
   assert.equal(g.camps[0].queue.length,0)
   s.men=0
   assert.match(g.recruit(0,'tow'),/Людские/)
@@ -53,7 +54,7 @@ test('support uses the same queue and stock, even with ten combat slots committe
 test('carts have upkeep and can be destroyed, but cannot fight or capture',()=>{
   const g=make(),p=g.points[0],income=g.rates(0).men
   const [cart]=g.muster(0,'evac')
-  assert.equal(g.rates(0).men,income-22)
+  assert.equal(g.rates(0).men,income-2)
   place(g,cart,p.x,p.z)
   order(g,cart,cart,'stop')
   run(g,14)
@@ -147,7 +148,7 @@ test('ambulance loads behind a victorious company, delivers, heals and returns t
   assert.equal(cart.cargo,5)
   assert.equal(g.wounded.length,0)
   assert.equal(h.reserve.length,0)
-  run(g,12)
+  for(let i=0;i<12&&!h.beds.length;i++)run(g,1)
   assert.equal(h.beds.length,5)
   assert.equal(h.reserve.length,0)
   assert.equal(g.records[0].rescued,5)
@@ -211,7 +212,7 @@ test('only a direct pickup crosses an unsupported front, stop cancels, losing th
   assert.equal(action(g,cart,'automatic'),'')
   assert.equal(cart.mode,'auto')
   order(g,cart,w)
-  run(g,14)
+  for(let i=0;i<14&&!cart.cargo;i++)run(g,1)
   assert.equal(cart.cargo,1)
   assert.equal(cart.mode,'home')
   fall(g,cart)
@@ -238,18 +239,18 @@ test('two ambulances do not load the same patient, and each load is limited to s
 test('a queued tow delivers the gun with all surviving gunners, including a single survivor',()=>{
   for(const n of [3,1]){
     const g=make(.8),[cart]=g.muster(0,'tow'),[gun]=g.muster(0,'fieldgun')
-    place(g,gun,38,352)
+    for(const u of g.guns)place(g,u,38+(u.slot-1)*4.6,352)
     for(const m of gun.crew.slice(n))fall(g,m)
     const goal={x:112,z:283},crew=livingCrew(gun).map(u=>u.id)
     assert.equal(order(g,cart,gun),'')
-    assert.equal(order(g,cart,goal),'')
-    run(g,10)
+    assert.equal(g.command(0,{action:'unlimber',ids:[cart.id],...goal,append:true}),'')
+    run(g,28)
     assert.equal(cart.towing,gun.id)
     assert.equal(gun.towedBy,cart.id)
     assert.equal(g.enemy(gun),null)
     assert.ok(order(g,gun,{x:30,z:319}))
     assert.ok(distance(cart,gun)<4.4)
-    run(g,42)
+    run(g,100)
     assert.ok(!cart.towing&&!gun.towedBy)
     assert.ok(distance(gun,goal)<1)
     assert.deepEqual(livingCrew(gun).map(u=>u.id),crew)
@@ -257,20 +258,20 @@ test('a queued tow delivers the gun with all surviving gunners, including a sing
   }
 })
 
-test('a tow requires a friendly crewed gun, releases on command, damage or loss of crew',()=>{
+test('a tow accepts only allied or neutral guns and releases on command or damage',()=>{
   const g=make(),[gun]=g.muster(0,'fieldgun'),[t]=g.muster(0,'tow'),[other]=g.muster(0,'tow')
   const [red]=g.muster(1,'fieldgun')
-  place(g,gun,52,339);place(g,red,66,339)
+  for(const u of g.guns)place(g,u,(u.team?70:52)+(u.slot===0?0:u.slot===1?-4.6:4.6),339)
   place(g,t,52,341)
   assert.ok(order(g,t,red))
   assert.equal(order(g,t,gun),'')
-  run(g,.1)
+  run(g,GUN.hitch+1.5)
   assert.equal(gun.towedBy,t.id)
   assert.ok(order(g,other,gun))
   assert.equal(action(g,gun,'release'),'')
   assert.ok(!gun.towedBy&&!t.towing)
   order(g,t,gun)
-  run(g,.1)
+  run(g,GUN.hitch+1.5)
   assert.equal(gun.towedBy,t.id)
   fall(g,t)
   run(g,.1)
@@ -278,12 +279,13 @@ test('a tow requires a friendly crewed gun, releases on command, damage or loss 
   assert.equal(livingCrew(gun).length,3)
   place(g,other,52,341)
   order(g,other,gun)
-  run(g,.1)
+  run(g,GUN.hitch+1.5)
   assert.equal(gun.towedBy,other.id)
-  for(const m of gun.crew)fall(g,m)
+  for(const m of g.guns.filter(u=>u.team===0).flatMap(u=>u.crew))fall(g,m)
   run(g,.1)
-  assert.ok(!other.towing&&gun.abandoned)
-  assert.ok(order(g,other,gun))
+  assert.ok(other.towing&&gun.abandoned)
+  assert.equal(action(g,other,'release'),'')
+  assert.equal(order(g,other,gun),'')
 })
 
 test('the two seats see their own hospital, workers, load and casualties, without enemy orders',()=>{
@@ -389,9 +391,9 @@ test('the bot can tow a rear gun toward its screening infantry',()=>{
   assert.equal(t.mode,'hitch')
   assert.ok(t.delivery)
   const goal=t.delivery
-  run(g,4)
+  run(g,GUN.hitch+5)
   assert.equal(gun.towedBy,t.id)
-  run(g,43)
+  run(g,90)
   assert.ok(!t.towing&&!gun.towedBy)
   assert.ok(distance(gun,goal)<2)
 })
@@ -515,11 +517,11 @@ test('field, cart, hospital and reformation keep the original company, men and r
   const g=make(),a=line(g),[cart]=g.muster(0,'evac'),h=g.hospitals[0]
   const income=g.rates(0).men,c=defeat(g,a,5,2)
   assert.equal(g.army(0).length,0)
-  assert.equal(g.rates(0).men,income+22)
+  assert.equal(g.rates(0).men,income+9)
   assert.equal(h.lost[0].key,c.key)
   assert.ok(restore(g,c))
   assert.equal(order(g,cart,g.wounded[0],'assist'),'')
-  run(g,13)
+  for(let i=0;i<13&&!cart.cargo;i++)run(g,1)
   assert.equal(cart.cargo,1)
   assert.ok(restore(g,c))
   run(g,14)
@@ -537,7 +539,7 @@ test('field, cart, hospital and reformation keep the original company, men and r
   assert.equal(man.soldierId,saved)
   assert.equal(man.rangeSquad,c.key)
   assert.equal(renewed.rank,3)
-  assert.equal(renewed.xp,1500)
+  assert.equal(renewed.xp,3000)
   assert.equal(man.rank,3)
   assert.equal(man.accuracy,.78)
   assert.equal(h.lost.length,0)
@@ -585,7 +587,7 @@ test('restoration obeys the queue, survives lack of space and keeps other squads
   const c=defeat(g,a,1,1),[w]=g.wounded
   g.wounded=[];g.byId.delete(w.id)
   h.reserve.push(w.patient)
-  for(let i=0;i<MAX_COMPANIES-1;i++)g.muster(0,'fieldgun')
+  for(let i=0;i<MAX_COMPANIES-1;i++)g.muster(0,'hussar')
   g.recruit(0,'musketeer')
   assert.match(restore(g,c),/слот/)
   assert.equal(h.reserve.length,1)
@@ -600,27 +602,28 @@ test('restoration obeys the queue, survives lack of space and keeps other squads
 
 test('a recovered artillery crew walks to the original abandoned piece without creating a new gun',()=>{
   const g=make(),[gun]=g.muster(0,'fieldgun'),[cart]=g.muster(0,'evac')
-  place(g,gun,52,340)
-  const c=defeat(g,gun.crew,5,1)
+  for(const u of g.guns)place(g,u,52+(u.slot-1)*4.6,340)
+  const c=defeat(g,g.guns.flatMap(u=>u.crew),5,1)
   assert.ok(gun.abandoned)
   assert.equal(order(g,cart,g.wounded[0],'assist'),'')
   run(g,60)
   assert.equal(restore(g,c),'')
   assert.equal(g.army(0)[0][0].type,'gunner')
-  assert.equal(g.guns.length,1)
+  assert.equal(g.guns.length,3)
   assert.equal(g.enemy(g.army(0)[0][0]),null)
-  run(g,14)
+  run(g,30)
   const crew=g.army(0)[0]
-  assert.equal(crew.length,3)
+  assert.equal(crew.length,9)
   assert.equal(order(g,crew[0],gun),'')
   run(g,32)
-  assert.equal(g.guns.length,1)
+  assert.equal(g.guns.length,3)
   assert.ok(!gun.abandoned)
   assert.equal(gun.team,0)
-  assert.equal(gun.rank,3)
+  assert.equal(gun.rank,0)
+  assert.equal(g.companies.get(c.key).xp,0)
   assert.equal(gun.rangeSquad,c.key)
   assert.equal(livingCrew(gun).length,3)
-  assert.ok(gun.crew.every(m=>m.rank===3&&m.parentId===gun.id))
+  assert.ok(gun.crew.every(m=>m.rank===0&&m.parentId===gun.id))
 })
 
 test('only the owner receives the list of lost units and the bot can reform its own veterans',()=>{
@@ -646,7 +649,7 @@ test('automatic orderlies treat the closest damaged company first and move on wi
   const first=a[3],next=b[10]
   first.hp-=24;next.hp-=55
   fall(g,a[5])
-  assert.equal(action(g,cart,'automatic'),'')
+  assert.equal(cart.mode,'auto')
   run(g,.7)
   assert.equal(cart.mode,'auto')
   assert.equal(cart.jobId,first.id)
@@ -670,7 +673,7 @@ test('automatic medics ignore a dangerous approach, resume when clear, and accep
   const g=make(),a=line(g),b=line(g,1,51,325,'jaeger'),[cart]=g.muster(0,'medic')
   place(g,cart,41,362)
   a[3].hp-=31
-  assert.equal(action(g,cart,'automatic'),'')
+  assert.equal(cart.mode,'auto')
   run(g,.6)
   assert.equal(cart.jobId,null)
   assert.equal(cart.task,'idle')
@@ -697,7 +700,7 @@ test('a guest sees its automatic medic task, a rival sees only the wagon',()=>{
   place(g,m,246,30)
   Object.assign(g.balloons[0],{x:246,z:20,goalX:246,goalZ:20})
   a[1].hp-=25
-  assert.equal(action(g,m,'automatic'),'')
+  assert.equal(m.mode,'auto')
   run(g,.1)
   const client=make()
   applyFrame(client,JSON.parse(JSON.stringify({...frame(g,1),events:[]})),1)

@@ -1,14 +1,19 @@
-import {squadMarkers,selectedRoutes} from './control-markers.js'
+import {GUN} from './battery.js'
+import {flagRadius,squadMarkers,selectedRoutes} from './control-markers.js'
+import {rescueBox} from './control-selection.js'
+import {visibleFort,wallLine} from './field-forts.js'
 import * as T from 'three/webgpu'
 import {materialColor,mix,positionLocal,sin,smoothstep,texture,uv,vec3} from 'three/tsl'
 import {finishSurface,surface} from './field-materials.js'
 import {waitingPose} from './wounded-poses.js'
 import {MEDIC_RADIUS,LOAD_TIME} from './control-medical.js'
+import {SUPPLY_RADIUS} from './control-rules.js'
 import {CAPTURE_RADIUS} from './control-map.js'
 import {BALLOON_HEIGHT,spot} from './control-vision.js'
-import {RESOURCES,CAMP_RADIUS,contactRange} from './control-rules.js'
+import {RESOURCES,CAMP_RADIUS,contactRange,amountText,isVictory,victoryName} from './control-rules.js'
 import {insignia,roleOf} from './range-hud.js'
 
+export const CAMP_LABEL_HEIGHT=1.1
 const blue='#74c7ff',red='#ff8a70',neutral='#ffe2a3'
 const tint=team=>team===0?blue:team===1?red:neutral
 export const resourceIcons={men:'people',firearms:'musketeer',blades:'pikeman',armor:'hold',ammo:'grenadier',guns:'fieldgun',horses:'horses'}
@@ -16,7 +21,8 @@ const signs=new Map()
 function drawIcon(c,key,x,y,size){
   if(!signs.has(key))signs.set(key,new Path2D(insignia[resourceIcons[key]??key]))
   c.save();c.translate(x-size/2,y-size/2);c.scale(size/24,size/24)
-  c.lineWidth=2;c.stroke(signs.get(key));c.restore()
+  if(key==='victory'){c.fillStyle='#ffdb72';c.fill(signs.get(key))}
+  c.lineWidth=key==='victory'?1.2:2;c.stroke(signs.get(key));c.restore()
 }
 export function createStandards(scene,map,maps,clock){
   const pole=new T.CylinderGeometry(.056,.093,5.2,10)
@@ -50,6 +56,7 @@ export function createStandards(scene,map,maps,clock){
     flag.position.y=4.23
     for(const m of [flag,tip,staff]){m.castShadow=m.receiveShadow=true;group.add(m)}
     group.position.set(q.x,map.groundY(q.x,q.z),q.z)
+    if(isVictory(q))group.scale.setScalar(1.24)
     scene.add(group)
     return flag
   })
@@ -117,7 +124,10 @@ export function controlOverlay(view,state){
     const x=Math.round(q.x)
     let top=Math.round(q.y)
     if(view.lens){
-      while(view.controlPins.some(pin=>Math.abs(pin.x-x)<(pin.width+width)/2+5&&Math.abs(pin.y-top)<32))top-=33
+      // Clear the previous label by the minimum distance. In particular
+      // keep the hospital badge below the battery on smaller screens.
+      let overlap
+      while((overlap=view.controlPins.find(pin=>Math.abs(pin.x-x)<(pin.width+width)/2+5&&Math.abs(pin.y-top)<32)))top=overlap.y-33
       if(top<18)return
     }
     c.fillStyle=team===1?'#421d1aed':team===0?'#112f47ed':'#211e17e8'
@@ -134,16 +144,16 @@ export function controlOverlay(view,state){
   for(const raw of g.points)if(view.sees(raw.x,raw.z,CAPTURE_RADIUS+4)){
     const p=g.pointStatus(0,raw)
     if(view.lens&&Math.hypot(p.x-view.x,p.z-view.z)>Math.max(view.span*1.4,65))continue
-    const r=RESOURCES[p.resource],t=p.contested?'Спорная':p.progress?Math.round(p.progress*100)+'%':'+'+r.bonus
+    const star=isVictory(p),r=RESOURCES[p.resource],t=p.contested?'Спорная':p.progress?Math.round(p.progress*100)+'%':''
     const color=p.contested?'#ffbb61':tint(p.owner)
     c.save()
     if(view.scale>20)view.standards?.clip(view,p.id)
     area(view,p,CAPTURE_RADIUS,color,color+'15')
     c.restore()
-    const q=view.project(p.x,p.z,view.map.groundY(p.x,p.z)+5.6)
+    const q=view.project(p.x,p.z,view.map.groundY(p.x,p.z)+(star?7:5.6))
     if(q.behind||q.x<0||q.y<0||q.x>innerWidth||q.y>innerHeight+28)continue
     const hover=state.hover?.resource&&state.hover.id===p.id
-    const x=Math.round(q.x),y=Math.round(q.y)-17,rad=hover?15:13
+    const x=Math.round(q.x),y=Math.round(q.y)-17,rad=(hover?15:13)+(star?4:0)
     c.save();c.translate(x,y)
     const disc=(radius,stroke,w,portion=1)=>{
       c.beginPath();c.arc(0,0,radius,-Math.PI/2,Math.PI*(portion*2-.5))
@@ -152,7 +162,8 @@ export function controlOverlay(view,state){
     // A round brass seal, visually separate from the rectangular troop badges.
     c.fillStyle=p.owner==null?'#352615':p.owner?'#67281c':'#123d60'
     c.beginPath();c.arc(0,0,rad,0,2*Math.PI);c.fill()
-    disc(rad+.5,'#1b1814de',3.5);disc(rad,color,1.7)
+    disc(rad+.5,'#1b1814de',3.5);disc(rad,color,star?3:1.7)
+    if(star)disc(rad-3,'#efc266',1)
     c.strokeStyle=hover?'#ffffff':'#fff0c1';drawIcon(c,p.resource,0,0,rad*1.36)
     if(p.progress||p.contested){
       disc(rad+3.2,'#111916cc',3.5)
@@ -160,10 +171,12 @@ export function controlOverlay(view,state){
     }
     if(hover||p.contested||p.progress){
       c.font='bold 12px system-ui';c.textAlign='center'
-      const title=hover?r.label+'  +'+r.bonus+'/мин'+(p.progress||p.contested?' · '+t:''):t
+      const label=star?victoryName(p,0):r.label+'  +'+amountText(r.bonus)+'/мин'
+      const title=hover?label+(t?' · '+t:''):t
       const dx=Math.min(innerWidth-x-8-c.measureText(title).width/2,Math.max(0,8-x+c.measureText(title).width/2))
-      c.lineWidth=3.5;c.strokeStyle='#151911';c.strokeText(title,dx,y<37?35:-23)
-      c.fillStyle='#fff0bc';c.fillText(title,dx,y<37?35:-23)
+      const dy=y<42?rad+22:-rad-10
+      c.lineWidth=3.5;c.strokeStyle='#151911';c.strokeText(title,dx,dy)
+      c.fillStyle='#fff0bc';c.fillText(title,dx,dy)
     }
     c.restore()
     view.controlPins.push({x,y,width:rad*2,radius:rad,target:p})
@@ -184,7 +197,15 @@ export function controlOverlay(view,state){
     }
     if(selected||state.hover?.kind==='balloon'&&!b.team)label(b,BALLOON_HEIGHT+3.4,'Разведка · '+contactRange(b)+' м',b.team)
   }
-  for(const b of g.redoubts)if(b.hp&&view.sees(b.x,b.z,8)&&g.canSee(0,b)){
+  for(const b of g.redoubts)if(view.sees(b.x,b.z,8)){
+    if(!b.hp){
+      if(b.team===(g.playerTeam??0)&&g.camps[b.team].hp){
+        const wait=Math.ceil((b.repairAt??0)-g.time)
+        label(b,1.8,wait>0?'Ремонт через '+wait+' с':'Ждём свободной зоны',b.team)
+      }
+      continue
+    }
+    if(!g.canSee(0,b))continue
     const hover=state.hover?.id===b.id
     if(hover)area(view,b,b.range,tint(b.team),tint(b.team)+'10')
     if(hover||b.hp<b.maxHp){
@@ -198,7 +219,9 @@ export function controlOverlay(view,state){
     if(selected||b.team===(g.playerTeam??0)&&g.army(g.playerTeam??0).some(gr=>gr[0].retreating))area(view,b,CAMP_RADIUS,blue,blue+'0c')
     if(selected&&b.rally)view.ellipse(b.rally.x,b.rally.z,.95,neutral,'#efcf702f',true)
     const known=g.map.practice||!b.team||spot(g,0,b)
-    label(b,9.4,(g.map.practice?(b.team?'Штаб красных':'Штаб синих'):b.team?'Штаб врага':'Ваш штаб')+(known?'  '+Math.ceil(100*b.hp/b.maxHp)+'%':''),b.team,known?b.hp/b.maxHp:null)
+    // Anchor HQ on its facade. At the initial pitch a roof-high label
+    // covers the starting guns and intercepts clicks on the crew.
+    label(b,CAMP_LABEL_HEIGHT,(g.map.practice?(b.team?'Штаб красных':'Штаб синих'):b.team?'Штаб врага':'Ваш штаб')+(known?'  '+Math.ceil(100*b.hp/b.maxHp)+'%':''),b.team,known?b.hp/b.maxHp:null)
   }
   const evacuation=state.ids.some(id=>g.get(id)?.support==='evac')
   const team=g.playerTeam??0,h=g.hospitals[team]
@@ -210,11 +233,23 @@ export function controlOverlay(view,state){
   for(const u of g.units)if(u.support&&u.team===team&&view.sees(u.x,u.z,14)){
     const selected=state.ids.includes(u.id)
     if(selected&&u.staff)area(view,u,MEDIC_RADIUS,'#92ebc1','#45e99813')
-    if(u.loading>0)label(u,3.1,'Погрузка',team,u.loading/LOAD_TIME,'evac','#82e6b1')
+    if(selected&&u.support==='supply')area(view,u,SUPPLY_RADIUS,'#ffd78a','#ffcf6013')
+    if(u.support==='tow'&&u.loading>0)label(u,3.1,u.mode==='pad'?'Настил':'Сцепка',team,u.loading/(u.mode==='pad'?GUN.prepare:GUN.hitch),'tow')
+    else if(u.loading>0)label(u,3.1,'Погрузка',team,u.loading/LOAD_TIME,'evac','#82e6b1')
     for(const m of u.staff??[])if(m.treating){
       const q=view.project(m.x,m.z,view.map.groundY(m.x,m.z)+1.84)
       if(q.behind)continue
       c.strokeStyle='#8effb7';drawIcon(c,'medic',q.x,q.y,11)
+    }
+  }
+  const marked=new Map()
+  if(evacuation)for(const id of state.ids){
+    const cart=g.get(id)
+    if(cart?.support!=='evac')continue
+    for(const [i,o] of (g.companies.get(cart.rangeSquad)?.orders??[]).entries()){
+      if(o.mode!=='rescue')continue
+      for(const patient of o.patients)if(!marked.has(patient))
+        marked.set(patient,i?'#ffdf96':cart.stage==='unsafe'?'#ffad69':'#76f8b5')
     }
   }
   for(const w of g.wounded){
@@ -240,10 +275,32 @@ export function controlOverlay(view,state){
     c.beginPath();c.arc(0,0,r,0,Math.PI*2);c.fill()
     c.lineWidth=1;c.stroke()
     c.lineWidth=on?2:1.5;c.beginPath();c.moveTo(-r*.58,0);c.lineTo(r*.58,0);c.moveTo(0,-r*.58);c.lineTo(0,r*.58);c.stroke()
+    if(marked.has(w.id)){
+      c.strokeStyle=marked.get(w.id);c.lineWidth=2
+      c.beginPath();c.arc(0,0,r+4,0,Math.PI*2);c.stroke()
+    }
     c.restore()
-    if(w.team===team)view.patientPins.push({x:q.x,y:q.y,target:w})
+    view.patientPins.push({x:q.x,y:q.y,target:w})
   }
-  for(const u of g.guns)if(u.abandoned&&view.visible(u)&&view.sees(u.x,u.z,5))label(u,2,'Занять · 3 бойца',null,null,'guns')
+  if(state.drag?.rescue&&state.drag.box)drawRescueBox(view,state.drag,team)
+  for(const p of g.gunPads??[])if(view.sees(p.x,p.z,5)&&(p.team===team||g.canSee(team,p))&&!g.guns.some(u=>Math.hypot(u.x-p.x,u.z-p.z)<4))
+    label(p,1,'Настил · 12 фн',null,null,'guns')
+  for(const u of g.guns)if(u.abandoned&&!u.slot&&!u.towedBy&&view.visible(u)&&view.sees(u.x,u.z,5))
+    label(u,2,'Батарея · занять 3–9 бойцами',null,null,'guns')
+  c.restore()
+}
+function drawRescueBox(view,d,team){
+  const c=view.ctx,pins=rescueBox(view,d,team)
+  c.save()
+  c.strokeStyle='#9affc9';c.lineWidth=1.5;c.fillStyle='#2ef39122'
+  c.fillRect(d.x,d.y,d.dx,d.dy);c.strokeRect(d.x,d.y,d.dx,d.dy)
+  for(const p of pins){
+    c.beginPath();c.arc(p.x,p.y,12,0,Math.PI*2);c.stroke()
+  }
+  const x=Math.max(4,Math.min(innerWidth-117,d.x+d.dx+12)),y=Math.max(4,d.y+d.dy-31)
+  c.fillStyle='#0c2827ef';c.beginPath();c.roundRect(x,y,112,24,5);c.fill();c.stroke()
+  c.fillStyle='#ceffe7';c.textAlign='center';c.font='bold 13px system-ui'
+  c.fillText('Забрать · '+pins.length,x+56,y+17)
   c.restore()
 }
 function drawRoutes(c,g,ids,view,scale=1){
@@ -266,7 +323,7 @@ function drawRoutes(c,g,ids,view,scale=1){
         continue
       }
       tags=0
-      const q=project(p),tone=p.point?'#80ecb1':p.mode==='attack'?'#ff9b65':'#ffdf96'
+      const q=project(p),tone=p.point||p.mode==='rescue'?'#80ecb1':p.mode==='attack'?'#ff9b65':'#ffdf96'
       if(!q.behind&&!from.behind){
         c.save();c.lineWidth=1.6*scale;c.strokeStyle=tone;c.setLineDash([5*scale,4*scale])
         c.beginPath();c.moveTo(from.x,from.y);c.lineTo(q.x,q.y);c.stroke();c.setLineDash([])
@@ -284,6 +341,13 @@ function drawRoutes(c,g,ids,view,scale=1){
 export function controlMinimap(c,g,ids,yaw,markerScale,reports){
   c.save()
   drawRoutes(c,g,ids,null,markerScale)
+  for(const f of g.fleches??[])if(visibleFort(g,f)){
+    c.save();c.translate(f.x,f.z);c.rotate(-f.angle)
+    c.strokeStyle=f.company?tint(f.team):neutral;c.lineWidth=1.4*markerScale
+    c.beginPath()
+    for(const [x,z] of wallLine(f))c.lineTo(x,z)
+    c.stroke();c.restore()
+  }
   for(const b of g.redoubts)if(b.hp&&g.canSee(0,b)){
     c.save();c.translate(b.x,b.z);c.rotate(-yaw);c.scale(markerScale,markerScale)
     c.strokeStyle=tint(b.team);c.lineWidth=1.5
@@ -293,13 +357,14 @@ export function controlMinimap(c,g,ids,yaw,markerScale,reports){
   }
   for(const raw of g.points){
     const p=g.pointStatus(0,raw)
+    const star=isVictory(p),radius=flagRadius(p)
     c.save();c.translate(p.x,p.z);c.rotate(-yaw);c.scale(markerScale,markerScale)
-    c.beginPath();c.arc(0,0,CAPTURE_RADIUS,0,Math.PI*2)
+    c.beginPath();c.arc(0,0,radius,0,Math.PI*2)
     c.fillStyle=p.owner===null?'#251f17':p.owner?'#6a2115':'#103d68';c.fill()
-    c.strokeStyle=p.contested?'#ffbd4d':tint(p.owner);c.lineWidth=1.7;c.stroke()
-    c.strokeStyle='#fff3db';drawIcon(c,p.resource,0,0,13)
+    c.strokeStyle=p.contested?'#ffbd4d':tint(p.owner);c.lineWidth=star?3:1.7;c.stroke()
+    c.strokeStyle='#fff3db';drawIcon(c,p.resource,0,0,star?19:13)
     if(p.progress){
-      c.beginPath();c.arc(0,0,CAPTURE_RADIUS+1.9,-Math.PI/2,Math.PI*(p.progress*2-.5))
+      c.beginPath();c.arc(0,0,radius+1.9,-Math.PI/2,Math.PI*(p.progress*2-.5))
       c.strokeStyle=tint(p.claim);c.lineWidth=2;c.stroke()
     }
     c.restore()

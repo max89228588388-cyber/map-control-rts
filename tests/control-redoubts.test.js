@@ -10,7 +10,7 @@ import {frame} from '../tools/duel-rooms.mjs'
 import {applyFrame} from '../src/duel-client.js'
 import {miniOrderTarget} from '../src/control-markers.js'
 
-const make=()=>new ControlGame({bots:[false,false],random:rng(135)})
+const make=()=>new ControlGame({startingSupply:false,bots:[false,false],random:rng(135)})
 const run=(g,sec)=>{for(let i=0;i<Math.round(sec*15);i++)g.tick(1/15)}
 const strength=b=>b.guards.filter(u=>u.hp>0).length
 function at(g,u,p){
@@ -46,7 +46,7 @@ test('a garrison shoots and throws a paid grenade at clustered raiders without l
   run(g,1.6)
   assert.ok(g.shots[0]>0)
   assert.equal(g.inFlight.filter(s=>s.type==='grenade'&&s.squad===b.rangeSquad).length,1)
-  assert.ok(Math.abs(g.stock[0].ammo-(before+1.6*.6-6-g.shots[0]))<.01)
+  assert.ok(Math.abs(g.stock[0].ammo-(before+1.6*.3-6-g.shots[0]))<.01)
   run(g,3)
   assert.ok(a.some(u=>u.hp<=0))
   assert.deepEqual(b.guards.map(u=>[u.x,u.z]),positions)
@@ -95,18 +95,19 @@ test('the cost follows the lost guard and a destroyed redoubt is permanently pas
   assert.equal(g.nav.occupied[g.nav.cell(b.x,b.z)],0)
 })
 
-test('redoubts can be targeted manually, broken with artillery and passed in a queued attack',()=>{
+test('redoubts can be targeted manually, broken with artillery and cannot be followed by an unhitched march',()=>{
   const g=make(),b=g.redoubts[0],[gun]=g.muster(1,'fieldgun')
-  at(g,gun,offset(b,b.angle,0,38));gun.silent=false
+  for(const u of g.guns){at(g,u,offset(b,b.angle,(u.slot-1)*4.6,38));u.silent=false;u.angle=u.rangeFacing=b.angle+Math.PI}
+  const start={x:gun.x,z:gun.z}
   g.balloons[1].x=g.balloons[1].goalX=b.x+9;g.balloons[1].z=g.balloons[1].goalZ=b.z
   assert.equal(g.command(1,{action:'order',ids:[gun.id],x:b.x,z:b.z,mode:'attack',target:b.id}),'')
   assert.ok(gun.rangeAttack.members.includes(b.id))
-  assert.equal(g.command(1,{action:'order',append:true,ids:[gun.id],x:102,z:368,mode:'move'}),'')
+  assert.match(g.command(1,{action:'order',append:true,ids:[gun.id],x:102,z:368,mode:'move'}),/буксир/)
   run(g,8)
   assert.ok(b.hp<b.maxHp)
-  run(g,68)
+  run(g,24) // before the destroyed redoubt starts its automatic reconstruction
   assert.equal(livingCrew(gun).length,3)
-  assert.equal(b.hp,0);assert.ok(gun.x>b.x+40)
+  assert.equal(b.hp,0);assert.deepEqual({x:gun.x,z:gun.z},start)
 })
 
 test('a single cavalry company cannot ride past the perimeter and destroy a fresh camp',()=>{
@@ -125,8 +126,8 @@ test('two heavy cavalry companies rushing an intact perimeter meet concentrated 
     g.command(1,{action:'order',mode:'attack',ids:[a[0].id],target:b.id,x:b.x,z:b.z})
   }
   run(g,48)
-  assert.ok(b.hp>0&&b.hp<b.maxHp)
-  assert.equal(g.army(1).length,0)
+  assert.ok(b.hp>0&&g.shots[0]>0)
+  assert.ok(g.army(1).every(a=>a.length<=3&&a.every(u=>u.retreating)))
   assert.ok(g.redoubts.some(f=>f.guards.some(m=>m.attackRecovery===3.4)))
 })
 

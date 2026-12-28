@@ -10,12 +10,12 @@ const time=(g,t)=>{for(let i=0;i<Math.round(t*60);i++)g.tick(1/60)}
 const rolls=seed=>{let s=seed>>>0;return()=>((s=(s*1664525+1013904223)>>>0)/4294967296)}
 const living=(g,team,type)=>g.units.filter(u=>u.team===team&&u.type===type)
 
-test('the hill fields veteran pikemen on both sides, one gun and red musketeers in cover',()=>{
+test('the hill fields veteran pikemen on both sides, one battery and red musketeers in cover',()=>{
   const g=new CombatRange('hill',()=>0)
   const shot=living(g,0,'musketeer').filter(u=>!u.variant),pikes=living(g,0,'pikeman'),guns=g.units.filter(u=>u.type==='fieldgun'),
     red=living(g,1,'musketeer'),reserve=living(g,1,'pikeman')
-  assert.equal(shot.length,8);assert.equal(pikes.length,8);assert.equal(guns.length,1);assert.equal(red.length,8);assert.equal(reserve.length,8)
-  assert.deepEqual(g.rangeInitial,[36,16])
+  assert.equal(shot.length,8);assert.equal(pikes.length,8);assert.equal(guns.length,3);assert.equal(red.length,8);assert.equal(reserve.length,8)
+  assert.deepEqual(g.rangeInitial,[44,16])
   assert.ok(shot.every(u=>u.look==='next'&&u.accuracy===RANGE_ACCURACY))
   assert.ok(guns[0].team===0&&guns[0].look===undefined)
   // The pikemen are the engine's own, on open ground; a click on one resolves to his squad alone.
@@ -40,7 +40,7 @@ for(const variant of ['jaeger','grenadier'])test('eight blue '+variant+'s move, 
   const g=new CombatRange('hill',()=>.97),squad=g.units.filter(u=>u.variant===variant)
   const muskets=g.units.filter(u=>u.rangeSquad==='0:musketeer'),red=living(g,1,'musketeer')[0]
   const gun=g.units.find(u=>u.type==='fieldgun')
-  gun.cd=1000
+  for(const u of g.guns)u.cd=1000
   assert.equal(squad.length,8)
   assert.ok(squad.every(u=>u.team===0&&u.type==='musketeer'&&u.look==='next'&&(variant==='jaeger'?u.accuracy>RANGE_ACCURACY:u.accuracy<RANGE_ACCURACY)))
   assert.ok(squad.every(u=>u.rangeSquad==='0:'+variant&&g.nav.free(u.x,u.z)))
@@ -114,7 +114,7 @@ test('a pikeman at his post joins a clinch beside him, strikes, and walks back w
   const g=new CombatRange('hill',()=>0)
   const guard=g.units.find(u=>u.team&&u.type==='pikeman'),foe=g.units.find(u=>!u.team&&u.type==='pikeman'),
     red=g.units.find(u=>u.team&&u.type==='musketeer'),post={x:102.3,z:120}
-  g.units.find(u=>u.type==='fieldgun').cd=1000
+  for(const gun of g.guns)gun.cd=1000
   g.vacateCover(red)
   // A blue pikeman and the musketeer he is fighting, well away from everyone else.
   Object.assign(red,{x:95,z:120,homeX:95,homeZ:120});Object.assign(foe,{x:95.8,z:120,homeX:95.8,homeZ:120})
@@ -166,15 +166,17 @@ test('front positions hug both covers while rear positions remain in reserve',()
   }
 })
 
-test('same selected cannon can move, fire at a visible hill target, recoil, reload and fire again',()=>{
+test('same selected cannon refuses to move but can fire at a visible hill target, recoil, reload and fire again',()=>{
   const g=new CombatRange('hill',()=>0)
   const u=g.units.find(u=>u.type==='fieldgun')
-  g.order([u.id],53,42);time(g,5)
-  assert.ok(Math.hypot(u.x-53,u.z-42)<.42)
+  const start=[u.x,u.z]
+  for(const m of g.guns)m.silent=true
+  g.order([u.id],53,42);time(g,1)
+  assert.deepEqual([u.x,u.z],start)
   const foe=g.units.find(t=>t.team&&!g.lane(u,t).blocked)
   assert.ok(foe)
   g.order([u.id],foe.x,foe.z,foe.id)
-  time(g,3)
+  time(g,6)
   assert.ok(Number.isFinite(u.rangeLastShot))
   assert.ok(foe.hp<foe.maxHp&&u.cd>0)
   // Jaegers can now fire independently while the gun is still reloading.
@@ -205,7 +207,7 @@ test('the graphical gun emits exactly three crew actors, changes pose on move an
   assert.equal(new Set(actors.map(o=>o.id)).size,3)
   u.anim='walk';u.z=5;positionCrew(u,1,.16);actors=view.sync([u],1,.16,()=>0)
   assert.ok(actors.every(o=>o.anim==='walk'&&o.crewPhase==='push'))
-  u.anim='attack';u.rangeLastShot=2;u.cd=10.48;positionCrew(u,4.5,1);actors=view.sync([u],4.5,.16,()=>0)
+  u.anim='attack';u.rangeLastShot=2;u.cd=8.2;positionCrew(u,4.5,1);actors=view.sync([u],4.5,.16,()=>0)
   assert.ok(actors.every(o=>o.crewPhase==='clean'))
   assert.ok(view.muzzleFor(u.id).toArray().every(Number.isFinite))
   view.dispose()

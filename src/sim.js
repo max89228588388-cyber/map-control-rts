@@ -1,3 +1,4 @@
+import {GUN} from './battery-rules.js'
 import {trades,settlement,recipes,townTick,peacefulGoals,notice} from './economy.js'
 import {makeMap} from './map.js'
 import {closest,evacuate} from './depots.js'
@@ -29,7 +30,7 @@ export const DEFS = {
   musketeer: unit('Мушкетёр','Пехота полигона. Стреляет и занимает укрытия.',.46,{},0,70,23,22,2.05,9.5),
   pikeman: {...unit('Пикенёр','Пехота полигона. Вступает в ближний бой.',.46,{},0,93,28,1.48,2.9,1.55),windup:.40},
   gunner: unit('Артиллерист','Обслуживает полевую пушку.',.42,{},0,70,0,0,2.05,1),
-  fieldgun: {...unit('Полевая пушка','Орудие полигона с тремя номерами расчёта.',.87,{},0,135,45,43,1.12,14),windup:1.02},
+  fieldgun: {...unit('12-фунтовая пушка','Орудие полевой батареи. Для перевозки нужен буксир.',.87,{},0,135,GUN.damage,GUN.range,0,GUN.aim+GUN.recoil+GUN.load),windup:GUN.aim},
   rider: unit('Всадник','Быстрая конница. Наносит на 50% больше урона лучникам.',.69,{food:90,gold:45},16,190,23,1.27,5.25,1.28)
 }
 
@@ -555,7 +556,7 @@ export class Game {
     const facing = d ? (dx*Math.sin(u.angle)+dz*Math.cos(u.angle))/d : 1
     const acceleration = u.type === 'rider' ? 12 : 16
     const prior = this.time-u.lastStep < dt*1.5 ? u.speed : 0
-    const surface = this.roads.length && this.onRoad(u.x,u.z) ? 1.3 : 1
+    const surface = this.surfaceSpeed?.(u)??(this.roads.length && this.onRoad(u.x,u.z) ? 1.3 : 1)
     const terrain = this.map.travelFactor?.(u.x,u.z,dx,dz,u) ?? 1
     const forward = (u.marchSpeed??DEFS[u.type].speed) * surface * terrain * (u.rangeCohesion??1) * (.08 + .92*Math.max(0,facing))
     const braking = u.path.length === 1 ? Math.sqrt(2*acceleration*d) : Infinity
@@ -590,6 +591,9 @@ export class Game {
         const b = list[j]
         let dx = a.x-b.x
         if (Math.abs(dx) > 1.5) continue
+        // The drawbars govern spacing within a train. A reversing wagon
+        // otherwise pushes its own trailer back into its path every tick.
+        if ((a.towedBy||b.towedBy)&&(a.towedBy??a.id)===(b.towedBy??b.id)) continue
         let dz = a.z-b.z
         // Squadmates may turn sideways to pass at a choke point. Restore
         // full spacing at rest, on contact, and around the gun carriage.

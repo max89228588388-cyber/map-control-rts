@@ -81,7 +81,7 @@ test('a cannonball crosses the stereo field once before impact even at double sp
   const {g,sound,voices,frame}=setup()
   g.redAdvance=false
   for(const u of g.units)u.cd=900
-  g.fireGun(g.guns[0],g.units.find(u=>u.team))
+  g.fireGun(g.guns[0],g.units.find(u=>u.team&&!g.lane(g.guns[0],u).blocked))
   for(let i=0;i<90;i++){
     g.tick(1/60);sound.ctx.currentTime=g.time/2;frame(false,2)
   }
@@ -236,8 +236,8 @@ test('grenade landing and blast follow the actual projectile and use distinct so
   assert.equal(throwGrenade(g,[u.id],{x:68,z:73}),'')
   for(let i=0;i<300;i++){g.tick(1/60);sound.ctx.currentTime=g.time;frame()}
   const pair=voices.filter(v=>v.key.startsWith('grenade_'))
-  assert.deepEqual(pair.map(v=>v.key),['grenade_land','grenade_blast'])
-  assert.ok(Math.abs(pair[1].at-pair[0].at-2.5)<.02)
+  assert.deepEqual(pair.map(v=>v.key),[...Array(3).fill('grenade_land'),...Array(3).fill('grenade_blast')])
+  for(let i=0;i<3;i++)assert.ok(Math.abs(pair[i+3].at-pair[i].at-1.15)<.02)
 })
 
 test('gun servicing follows actual reload progress, even with a slow crew',()=>{

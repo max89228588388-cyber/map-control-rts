@@ -18,7 +18,18 @@ function makeMap(kind){
     const u=(i%size+.5)/size,v=(Math.floor(i/size)+.5)/size
     const x=u*2-1,y=v*2-1,r=Math.hypot(x,y)
     let red=255,green=166,blue=56,alpha
-    if(kind==='glow'){
+    if(kind==='lead'){
+      // A dull lead sphere. Only the upper rim catches the sky.
+      const light=clamp(.66*y-.34*x+.22*Math.sqrt(Math.max(0,1-r*r)),0,1)
+      const glint=Math.exp(-8*((x+.31)**2+(y-.48)**2))
+      const shade=23+132*light**2+141*glint+22*r**3
+      red=shade;green=shade+1;blue=shade+3
+      alpha=clamp((.97-r)*6,0,1)
+    }else if(kind==='blur'){
+      // Motion during a short exposure, with no luminous core.
+      red=50;green=47;blue=43
+      alpha=u**1.2*Math.exp(-y*y*(3+4*u))*clamp((1-u)*14,0,1)
+    }else if(kind==='glow'){
       alpha=Math.max(0,1-r)**3
     }else{
       const n=.51*noise(u*6,v*6)+.28*noise(u*13,v*13)+.14*noise(u*28,v*28)+.07*noise(u*54,v*54)
@@ -86,16 +97,67 @@ function billboard(camera,w,h=w,spin=0){
 }
 const rotation=new T.Matrix4()
 
+// Flight and shutter use simulation time. A slow frame or a distant target
+// must never stretch the blur into a tracer across the battlefield.
+function drawBullet(f,age,camera,view,lead,blur){
+  const o=f.origin,u=age/f.duration,arc=4.905*f.duration*f.duration
+  along.set(f.targetX-o.x,f.targetY-o.y,f.targetZ-o.z)
+  pos.copy(o).addScaledVector(along,u)
+  pos.y+=arc*u*(1-u)
+  along.y+=arc*(1-2*u)
+  let scale=view?.scale??24
+  if(view?.lens){
+    normal.subVectors(camera.position,pos)
+    const depth=normal.dot(eye)
+    if(depth<camera.near)return
+    scale*=view.lens.dist/depth
+    normal.normalize()
+  }else normal.copy(eye)
+  const diameter=clamp(3.1/scale,.032,.13)
+  lead.add(billboard(camera,diameter),.98)
+  const distance=along.length()
+  if(distance<.001)return
+  along.divideScalar(distance)
+  side.crossVectors(normal,along)
+  const length=Math.min(.34,18/scale,Math.min(age,.0037)*distance/f.duration)
+  if(length*side.length()<diameter*.6)return
+  side.normalize()
+  normal.crossVectors(along,side)
+  pos.addScaledVector(along,-length*.5)
+  blur.add(m.makeBasis(along,side,normal).scale(size.set(length,diameter*1.25,1)).setPosition(pos),.73)
+}
+
+const dust=new T.Color(0xd1b283),soil=new T.Color(0x503621)
+function strikeDirt(f,age,time,cloud,puff){
+  const seed=f.x*29.1+f.z*7.74,u=age/f.duration
+  const dx=f.directionX??0,dz=f.directionZ??0,y=f.groundY
+  const wx=(windX(time)-windX(f.at))*.42,wz=(windZ(time)-windZ(f.at))*.42
+  // A low puff kicked forward, followed by a lighter, rising wisp.
+  for(let j=0;j<2;j++){
+    const n=hash(seed+j),push=(.11+.24*j+.12*n)*(1-Math.exp(-age*11))
+    const d=.18+(.56+.28*n)*Math.sqrt(age)
+    puff(cloud,f.x+dx*push+wx,y+.045+(.28+.22*j)*Math.sqrt(age),f.z+dz*push+wz,
+      d*1.22,d,.8*n+age,(.82-.23*j)*(1-u)**1.55,dust)
+  }
+  for(let i=0;i<4;i++){
+    const a=seed+i*2.4,lift=1.04+hash(a)*1.26
+    const h=age*(lift-4.905*age)
+    if(h<=0)continue
+    const r=.055+.042*hash(a+3)
+    puff(cloud,f.x+age*(dx*1.23+.81*Math.sin(a)),y+h,f.z+age*(dz*1.23+.81*Math.cos(a)),
+      r,r*.76,a+age*9,1-u,soil)
+  }
+}
+
 // Each event fixes its origin once. Only the flash tracks the recoiling
 // barrel. After discharge, smoke expands in world space and drifts downwind.
 export function createVolleyFX(traces=null){
   // At >1000 matrices Three uses instance attributes, avoiding a uniform
   // block that exceeds the 16 KB WebGL limit on some Macs.
   const mist=batch('smoke',1280,3),fire=batch('fire',192,4),light=batch('glow',1024,5)
-  const batches=[mist,fire,light]
-  const cloud=traces?batch('dust',1024,2):null
+  const lead=batch('lead',1024,2),blur=batch('blur',1024,1),cloud=batch('dust',1024,2)
+  const batches=[mist,fire,light,blur,lead,cloud]
   const ground=traces?createGroundParticles(traces,cloud):null
-  if(cloud)batches.push(cloud)
   function puff(pool,x,y,z,w,h,spin,alpha,tint){
     pos.set(x,y,z)
     pool.add(billboard(cameraForPuffs,w,h,spin),alpha,tint)
@@ -111,7 +173,7 @@ export function createVolleyFX(traces=null){
         b.finish()
       }
     },
-    draw(scene,camera,bursts,time){
+    draw(scene,camera,bursts,time,view){
       for(const b of batches){
         if(b.mesh.parent!==scene)scene.add(b.mesh)
         b.mesh.count=0
@@ -121,9 +183,18 @@ export function createVolleyFX(traces=null){
       const wx=windX(time),wz=windZ(time)
       eye.set(0,0,1).applyQuaternion(camera.quaternion)
       for(const f of bursts){
-        if(f.type!=='muzzle'||!f.origin)continue
         const age=time-f.at
         if(age<0||age>=f.duration)continue
+        if(f.type==='roundMiss'){
+          strikeDirt(f,age,time,cloud,puff)
+          continue
+        }
+        if(!f.origin)continue
+        if(f.type==='shot'&&f.entityType==='musketeer'){
+          drawBullet(f,age,camera,view,lead,blur)
+          continue
+        }
+        if(f.type!=='muzzle')continue
         const big=f.entityType==='fieldgun',power=big?1.72:1
         const o=f.origin,seed=f.sourceId*137,dx=f.directionX,dz=f.directionZ
         const flashTime=big?.225:.155

@@ -1,4 +1,7 @@
 import {supportView} from './support-view.js'
+import {fieldFortView,drawFortOverlay} from './field-fort-view.js'
+import {atFort,visibleFort} from './field-forts.js'
+import {stakeAt} from './field-stakes.js'
 import {COMPANY_SIZE,MAX_COMPANIES} from './control-rules.js'
 import {observationBalloons} from './observation-balloon.js'
 import {createStandards,controlOverlay} from './control-view.js'
@@ -12,7 +15,7 @@ import {farmsteads} from './farmsteads.js'
 import {RangeGunView} from './range-gun-view.js'
 import {createVolleyFX} from './volley-fx.js'
 import {createTextureReview} from './texture-review.js'
-import {makeReviewActors} from './range-review.js'
+import {infantryCapacities,infantryModel,makeReviewActors} from './range-review.js'
 import {RANGE_COVER,occupiedStance,gunRoundPoint} from './combat-range.js'
 import {radius as depotRadius} from './depots.js'
 import {caravans} from './caravan.js'
@@ -62,7 +65,11 @@ export class Battle extends View{
   constructor(game,renderer){
     super(game.map);this.renderer=renderer;this.game=game;this.ctx=$('fx').getContext('2d')
     this.caravans=caravans(this.scene)
-    this.built=new Map();this.fx=[];this.ids=[];this.hits=new Map();this.shade=this.map.control?tintSpot(fieldCapacity,.76):tintSpot(this.map.range?128:1001);this.scene.add(this.shade)
+    this.rigs={}
+    // The infantry and their shadows exceed 256 matrices (16 KiB). Use
+    // Three's attribute path above 1000 instances on the WebGL fallback.
+    this.fieldCapacity=renderer.backend.isWebGLBackend?Math.max(1001,fieldCapacity):fieldCapacity
+    this.built=new Map();this.fx=[];this.ids=[];this.hits=new Map();this.shade=this.map.control?tintSpot(this.fieldCapacity,.76):tintSpot(this.map.range?128:1001);this.scene.add(this.shade)
     this.caster=new T.Raycaster();this.mote=[];const rand=rng(1825)
     this.snow=game.map.region&&game.mission===5
     for(let i=0;i<(this.snow?350:92);i++)this.mote.push([rand(),rand(),rand(),rand()])
@@ -85,18 +92,18 @@ export class Battle extends View{
     this.updateTown()
     if(this.map.range){
       this.volley=createVolleyFX(this.land.traces)
-      this.rangeGuns=new RangeGunView(T,this.scene)
+      this.rangeGuns=new RangeGunView(T,this.scene,this.fieldMaps)
       this.createRangeProps()
-      const infantry=await Promise.all(['musketeer','veteran','jaeger','grenadier'].map(kind=>
-        loadSoldierNext(this.scene,kind,this.map.control?fieldCapacity:24,this.map.control)))
-      ;[this.next,this.veteran,this.jaeger,this.grenadier]=infantry
+      const capacities=infantryCapacities(this.map.control?this.fieldCapacity:0)
+      this.rigs=Object.fromEntries(await Promise.all(Object.entries(capacities).map(async ([kind,n])=>
+        [kind,await loadSoldierNext(this.scene,kind,n,this.map.control)])))
       if(this.map.control&&this.renderer.backend.isWebGPUBackend){
         // Let the terrain and shadow passes initialise before compiling the
         // troop materials. Combining the two leaves a second compilation on
         // the first frame of combat in WebKit. No gameplay entities are added.
         this.renderer.render(this.scene,this.camera)
         await this.renderer.waitForGPU()
-        for(const rig of infantry)rig.prime()
+        for(const rig of Object.values(this.rigs))rig.prime()
         this.volley.prime(this.scene)
         this.renderer.render(this.scene,this.camera)
       }
@@ -106,6 +113,7 @@ export class Battle extends View{
     this.rangeProps=new T.Group()
     if(this.map.control){
       this.supportModels=supportView(this.scene)
+      this.fortView=fieldFortView(this.scene,this.map.groundY,this.fieldMaps)
       this.aerostats=observationBalloons(this.scene)
       this.standards=createStandards(this.scene,this.map,this.fieldMaps,this.land.clock)
       this.village=farmsteads(this.rangeProps,this.map,this.fieldMaps)
@@ -188,6 +196,8 @@ export class Battle extends View{
   }
   hitTest(px,py,ordering=false){
     const game=this.game
+    const patient=this.patientPins?.find(q=>Math.hypot(px-q.x,py-q.y)<8&&q.target.hp&&this.visible(q.target))
+    if(patient&&(ordering||patient.target.team!==(game.playerTeam??0)))return patient.target
     const badge=this.rangeBadges?.find(b=>Math.abs(px-b.x)<b.width/2&&Math.abs(py-b.y)<13)
     const marked=badge&&game.get(badge.id)
     if(marked&&this.visible(marked))return marked
@@ -209,17 +219,33 @@ export class Battle extends View{
         if(!p.behind&&Math.hypot(px-p.x,py-p.y+p.scale*.8*this.cy)<Math.max(6,p.scale*1.12)&&score>1)return u
       }
       if(this.ids.some(id=>game.get(id)?.support==='evac')){
-        const wounded=this.patientPins?.find(q=>Math.hypot(px-q.x,py-q.y)<11)
+        const wounded=this.patientPins?.find(q=>q.target.team===(game.playerTeam??0)&&Math.hypot(px-q.x,py-q.y)<11)
         if(wounded)return wounded.target
       }
     }
     if(best)return best
     if(pin)return pin.target
-    const patient=this.patientPins?.find(q=>Math.hypot(px-q.x,py-q.y)<8)
     if(patient)return patient.target
+    if(this.map.control&&ordering)for(const w of game.wounded){
+      if(!w.hp||!this.visible(w))continue
+      const q=this.project(w.x,w.z,this.map.groundY(w.x,w.z)+.32)
+      if(!q.behind&&Math.hypot(px-q.x,py-q.y)<Math.max(6,q.scale*.68))return w
+    }
     const air=this.aerostats?.pick(this,px,py)
     if(air)return air
     const a=this.ground(px,py)
+    if(ordering&&game.stakes?.length&&this.ids.some(id=>game.get(id)?.crew)){
+      const team=game.playerTeam??0,p=stakeAt(game,a,team)
+      if(p?.team===1-team)return p
+    }
+    if(game.fleches?.length){
+      const f=atFort(game,a.x,a.z)
+      if(f&&visibleFort(game,f)){
+        const u=game.units.find(u=>u.fortId===f.id&&u.hp>0&&this.visible(u))
+        if(u&&(!ordering||u.team!==(game.playerTeam??0)))return u
+        return {kind:'range-cover',x:a.x,z:a.z,team:null,coverId:f.id}
+      }
+    }
     for(const fort of game.redoubts??[])if(fort.hp>0&&Math.hypot(a.x-fort.x,a.z-fort.z)<=fort.radius+.5&&game.canSee(0,fort))return fort
     if(this.map.control&&game.camps[game.playerTeam??0].hp){
       const h=game.hospitals[game.playerTeam??0]
@@ -262,14 +288,17 @@ export class Battle extends View{
     if(e.type==='hit')this.hits.set(e.targetId,this.game.time)
     // Keep impacts on the landscape even when the camera is elsewhere.
     if(e.type==='gunImpact'||e.type==='grenadeImpact')this.land.traces?.impact(e,this.game.time)
-    if(!this.sees(e.x,e.z,16)&&!(e.type==='shot'&&e.entityType==='fieldgun'))return
+    const bullet=e.type==='shot'&&e.entityType==='musketeer'
+    if(!this.sees(e.x,e.z,16)&&!(e.type==='shot'&&e.entityType==='fieldgun')&&
+      !(bullet&&this.sees(e.targetX,e.targetZ,16)))return
     if(e.team===1&&!this.visible(e))return
     const duration=e.duration||({move:.68,attack:.72,hit:.36,gather:.84,death:1.25,build:1.8,upgrade:1.8}[e.type])
     let origin
     const isGun=e.entityType==='fieldgun'
     if((e.type==='shot'||e.type==='muzzle')&&(e.entityType==='musketeer'||isGun)){
       let x=e.x,z=e.z
-      if(e.room){
+      if(e.lightMuzzle)origin=e.lightMuzzle
+      else if(e.room){
         const room=this.map.houses?.find(b=>b.id===e.room)??RANGE_COVER[2]
         const dx=e.directionX*(room.nx??1)+e.directionZ*(room.nz??0)
         const dz=e.directionZ*(room.nx??1)-e.directionX*(room.nz??0)
@@ -278,7 +307,8 @@ export class Battle extends View{
         x+=step*e.directionX;z+=step*e.directionZ
         origin={x,y:this.map.groundY(x,z)+1.60,z}
       }else{
-        const muzzle=isGun?this.rangeGuns?.muzzleFor(e.sourceId):e.variant==='reiter'?this.actors.muzzleFor(e.sourceId):this.next?.muzzleFor(e.sourceId)??this.jaeger?.muzzleFor(e.sourceId)??this.grenadier?.muzzleFor(e.sourceId)
+        const rig=isGun?this.rangeGuns:e.variant==='reiter'?this.actors:this.rigs[infantryModel(e)]
+        const muzzle=rig?.muzzleFor(e.sourceId)
         const reach=muzzle?e.directionX*(muzzle.x-x)+e.directionZ*(muzzle.z-z):0
         if(muzzle&&reach>=.52&&Math.hypot(muzzle.x-x,muzzle.z-z)<2.3)origin={x:muzzle.x,y:muzzle.y,z:muzzle.z}
         else origin={x:x+e.directionX*1.03,y:this.map.groundY(x,z)+(isGun?1.04:e.variant==='reiter'?2.25:1.41),z:z+e.directionZ*1.03}
@@ -286,7 +316,18 @@ export class Battle extends View{
     }
     // Show the flash on the first rendered frame, even on an accelerated
     // clock or when several combat ticks arrived in one network packet.
-    this.fx.push({...e,duration,origin,at:e.type==='muzzle'?this.game.time:e.launchedAt??this.game.time})
+    const fx={...e,duration,origin,at:e.type==='muzzle'?this.game.time:e.launchedAt??this.game.time}
+    if(bullet){
+      const target=this.game.get(e.targetId)
+      let height=1.25
+      if(e.targetId==null)height=.025
+      else if(target?.wounded)height=.29
+      else if(target?.type==='rider')height=1.97
+      else if(target&&occupiedStance(target)==='kneel')height=.86
+      fx.targetY=this.footY(e.targetX,e.targetZ)+height
+    }
+    if(e.type==='roundMiss')fx.groundY=this.footY(e.x,e.z)
+    this.fx.push(fx)
   }
   drawVolleys(scene,camera,units,review){
     const time=review?.time??this.game.time
@@ -307,15 +348,21 @@ export class Battle extends View{
       bursts=this.reviewBursts
     }
     for(const burst of bursts){
-      if(burst.type!=='muzzle'||burst.room||burst.entityType==='fieldgun'||time-burst.at>.18&&burst.origin)continue
-      const rig=burst.variant==='reiter'?this.actors:burst.variant==='jaeger'?this.jaeger:burst.variant==='grenadier'?this.grenadier:this.next
+      const bullet=burst.type==='shot'&&burst.entityType==='musketeer'
+      if(!bullet&&burst.type!=='muzzle')continue
+      if(burst.room||burst.lightMuzzle||burst.entityType==='fieldgun')continue
+      if(bullet&&burst.fixed||!bullet&&time-burst.at>.18&&burst.origin)continue
+      const rig=burst.variant==='reiter'?this.actors:this.rigs[infantryModel(burst,review)]
+      if(!rig)continue
       const tip=rig.muzzleFor(burst.sourceId),dir=rig.barrelFor(burst.sourceId)
       if(tip&&dir&&dir.x*burst.directionX+dir.z*burst.directionZ>.55){
         if(!burst.fixed){burst.origin=tip.clone();burst.fixed=true}
-        burst.tip=tip;burst.barrel=dir
+        if(!bullet){burst.tip=tip;burst.barrel=dir}
       }
+      // A round that already left the muzzle cannot follow a later recoil.
+      if(bullet)burst.fixed=true
     }
-    this.volley.draw(scene,camera,bursts,time)
+    this.volley.draw(scene,camera,bursts,time,this)
   }
   draw(dt,state){
     const {game,scene,renderer,shade}=this
@@ -325,15 +372,13 @@ export class Battle extends View{
       return
     }
     this.actors.attach(scene)
-    this.next?.attach(scene)
-    this.grenadier?.attach(scene)
-    this.jaeger?.attach(scene)
-    this.veteran?.attach(scene)
+    for(const rig of Object.values(this.rigs))rig.attach(scene)
     this.land.traces?.update(game,this.land.onPath)
     this.update();this.sync(game)
     this.updateTown();this.standards?.update(game);this.aerostats?.update(this,game);renderRoads(this)
     this.openRoom=state.hover?.rangeRoom??state.hover?.coverId??state.coverPreview?.cover.id
     this.village?.update(this,this.openRoom,game.time)
+    this.fortView?.update(this,game)
     const units=state.review?makeReviewActors(state.review,innerWidth<900,this.span*this.aspect):game.units.filter(e=>(!e.rangeRoom||this.map.control)&&this.sees(e.x,e.z,7)&&this.visible(e))
     this.scenery?.update(this,units,game.camps,dt)
     const staff=this.map.range?[]:this.workshops.update(state,prefs.interiors)
@@ -342,21 +387,30 @@ export class Battle extends View{
     const guards=this.village?.garrisons(this,game.redoubts??[])??[]
     const parts=units.filter(u=>!u.support).concat(staff,wounded,bodies,guards)
     const guns=parts.filter(u=>u.type==='fieldgun')
+    // A marching file may be in frame after its parent carriage has left.
+    for(const m of parts)if(m.parentId&&m.hp>0){
+      const gun=game.get(m.parentId)
+      if(gun?.towedBy&&!guns.includes(gun)&&this.visible(gun))guns.push(gun)
+    }
     const crew=this.rangeGuns?.sync(guns,game.time,dt,this.footY)??[]
-    // Both regiments and the review use the same four infantry rigs.
-    const actors=parts.filter(u=>u.type!=='fieldgun'&&(!u.parentId||u.hp<=0)).concat(crew), next=this.next?actors.filter(u=>u.look==='next'):[],
-      shots=next.filter(u=>u.type==='musketeer'&&!u.variant),
-      jaegers=next.filter(u=>u.variant==='jaeger'), grenadiers=next.filter(u=>u.variant==='grenadier'),
-      veterans=next.filter(u=>u.type==='pikeman'), actorTime=state.review?.time??game.time
+    const actors=parts.filter(u=>u.type!=='fieldgun'&&(!u.parentId||u.hp<=0)).concat(crew)
+    const actorTime=state.review?.time??game.time
+    const groups={}
+    if(this.map.range)for(const u of actors){
+      if(u.look==='next')(groups[infantryModel(u,state.review)]??=[]).push(u)
+    }
     this.caravans(this,actors)
     this.supportModels?.update(this,units,actors)
     this.scenery?.remounts(actors,this)
-    // An empty sync clears the comparison instances when returning to battle.
-    this.next?.sync(shots,actorTime,dt,this.footY,this.hits)
-    this.jaeger?.sync(jaegers,actorTime,dt,this.footY,this.hits)
-    this.grenadier?.sync(grenadiers,actorTime,dt,this.footY,this.hits)
-    this.actors.sync(next.length?actors.filter(u=>u.look!=='next'):actors,actorTime,dt,this.footY,this.scale)
-    this.veteran?.sync(veterans,actorTime,dt,this.footY,this.hits,this.actors.armour)
+    this.actors.sync(this.map.range?actors.filter(u=>u.look!=='next'):actors,actorTime,dt,this.footY,this.scale)
+    // Clear unused instances on leaving the studio. Pose the shared armour
+    // last, once both riders and heavy musketeers have supplied their poses.
+    for(const [kind,rig] of Object.entries(this.rigs)){
+      if(kind==='veteran')continue
+      rig.sync(groups[kind]??[],actorTime,dt,this.footY,this.hits)
+      if(rig.armourPoses.length)this.actors.armour.push(...rig.armourPoses)
+    }
+    this.rigs.veteran?.sync(groups.veteran??[],actorTime,dt,this.footY,this.hits,this.actors.armour)
     let count=0
     const tmp=new T.Object3D()
     for(const e of [...units,...guards,...game.buildings]){
@@ -379,28 +433,37 @@ export class Battle extends View{
     const t=this.game.time
     const flights=review?[]:this.fx.filter(f=>f.type==='shot'&&f.entityType==='fieldgun'&&f.origin&&t-f.at<f.duration)
     if(!review&&this.map.range)for(const shot of this.game.inFlight){
-      if(shot.type==='grenade'&&(!this.map.control||this.map.practice||this.game.showGrenade(0,shot))&&(t>=shot.release||this.grenadier?.palmFor(shot.attackerId)))flights.push(shot)
+      // G11 carries the grenade in the hand until the simulation releases it.
+      if(shot.type==='grenade'&&t>=shot.release&&(!this.map.control||this.map.practice||this.game.showGrenade(0,shot)))flights.push(shot)
     }
     if(!this.cannonballs&&!flights.length)return
     if(!this.cannonballs){
       const geo=new T.SphereGeometry(1,14,10)
       const material=new T.MeshStandardMaterial({color:0x353a43,roughness:.37,metalness:.48,emissive:0x212127,emissiveIntensity:.56})
-      this.cannonballs=new T.InstancedMesh(geo,material,24)
+      this.cannonballs=new T.InstancedMesh(geo,material,72)
       this.cannonballs.frustumCulled=false
       this.cannonballMatrix=new T.Object3D()
       this.scene.add(this.cannonballs)
     }
-    this.cannonballs.count=Math.min(flights.length,24)
     const m=this.cannonballMatrix
-    flights.slice(0,24).forEach((f,i)=>{
-      const grenade=f.type==='grenade'
-      const palm=grenade&&t<f.release&&this.grenadier.palmFor(f.attackerId)
-      const p=palm||(grenade?grenadePoint(f,this.map.groundY,t):gunRoundPoint(f,this.map.groundY,clamp((t-f.at)/f.duration,0,1)))
-      m.position.set(p.x,p.y,p.z)
-      m.scale.setScalar(palm?.076:grenade?clamp(4/this.scale,.11,.34):clamp(3.3/this.scale,.17,.44))
-      m.updateMatrix()
-      this.cannonballs.setMatrixAt(i,m.matrix)
-    })
+    let count=0
+    for(const f of flights){
+      const grenade=f.type==='grenade',grape=f.charge==='grape'
+      const progress=clamp((t-f.at)/f.duration,0,1)
+      const p=grenade?grenadePoint(f,this.map.groundY,t):gunRoundPoint(f,this.map.groundY,progress)
+      m.scale.setScalar(grenade?clamp(4/this.scale,.11,.34):grape?.069:clamp(3.3/this.scale,.17,.44))
+      for(let i=0;i<(grape?11:1)&&count<72;i++){
+        if(grape){
+          const angle=Math.atan2(f.directionX,f.directionZ)+(i-5)*.06
+          const d=progress*(15+1.65*Math.cos(i*4.7))
+          const x=f.origin.x+Math.sin(angle)*d,z=f.origin.z+Math.cos(angle)*d
+          m.position.set(x,this.map.groundY(x,z)+.97+progress*(Math.sin(i*2.3)*.45-.51),z)
+        }else m.position.set(p.x,p.y,p.z)
+        m.updateMatrix()
+        this.cannonballs.setMatrixAt(count++,m.matrix)
+      }
+    }
+    this.cannonballs.count=count
     this.cannonballs.instanceMatrix.needsUpdate=true
   }
   ellipse(x,z,r,stroke,fill,dash=false){
@@ -504,6 +567,7 @@ export class Battle extends View{
       c.beginPath();c.arc(((x+t*.014*a)%1)*innerWidth,z*innerHeight+Math.sin(t+v*22)*10,.52+a,0,tau);c.fill()
     }
     if(this.map.control)controlOverlay(this,state)
+    if(this.map.control)drawFortOverlay(this,state)
     if(this.map.range)tacticalOverlay(this,state,units)
     for(const e of [...game.buildings,...units]){
       if(e.kind==='building'&&!this.built.get(e.id)?.visible)continue
@@ -542,10 +606,10 @@ export class Battle extends View{
     roadOverlay(this,state)
     if(placing)this.ellipse(cursor.x,cursor.z,DEFS[placing].radius,valid?'#99ffb2':'#ff7165',valid?'#99ffb21f':'#ff716522',true)
     if(mode==='attack')this.ellipse(cursor.x,cursor.z,1,'#ffaf86',null,true)
-    if(drag?.box){c.fillStyle='#7ed6fe24';c.strokeStyle='#e2f6ff';c.lineWidth=1;c.fillRect(drag.x,drag.y,drag.dx,drag.dy);c.strokeRect(drag.x,drag.y,drag.dx,drag.dy)}
+    if(drag?.box&&!drag.rescue){c.fillStyle='#7ed6fe24';c.strokeStyle='#e2f6ff';c.lineWidth=1;c.fillRect(drag.x,drag.y,drag.dx,drag.dy);c.strokeRect(drag.x,drag.y,drag.dx,drag.dy)}
     this.fx=this.fx.filter(f=>t-f.at<f.duration)
     for(const f of this.fx){
-      if(f.type==='muzzle')continue
+      if(f.type==='muzzle'||f.type==='roundMiss'||f.type==='shot'&&f.origin)continue
       const u=(t-f.at)/f.duration
       const anchor=this.lens&&this.project(f.origin?.x??f.x,f.origin?.z??f.z,f.origin?.y)
       if(anchor?.behind)continue
@@ -588,33 +652,9 @@ export class Battle extends View{
         c.globalAlpha=1
         continue
       }
-      if(f.type==='roundMiss'){
-        const p=this.project(f.x,f.z,h0+.04+.20*u)
-        this.haze(p.x,p.y,k*(.18+.34*u),.45*(1-u)**2,'#c6ab74')
-        continue
-      }
       if(f.type==='shot'){
         const target=game.get(f.targetId)
-        const gun=f.entityType==='fieldgun',round=gun||f.entityType==='musketeer'
-        const x=round?f.targetX:target?.x??f.targetX
-        const z=round?f.targetZ:target?.z??f.targetZ
-        if(gun&&f.origin){
-          const pt=u=>{const p=gunRoundPoint(f,this.map.groundY,u);return this.project(p.x,p.z,p.y)}
-          const tip=pt(Math.max(0,u-.018)),tail=pt(Math.max(0,u-.095))
-          if(tip.behind||tail.behind)continue
-          c.save();c.globalAlpha=.66
-          c.strokeStyle='#fff0c8';c.lineWidth=clamp(k*.09,1.45,3);c.lineCap='round'
-          seg(c,tail,tip)
-          c.restore();continue
-        }
-        if(round&&f.origin){
-          const o=f.origin,p=this.project(o.x,o.z,o.y),q=this.project(x,z,this.map.groundY(x,z)+(f.targetId?1.25:.10))
-          if(p.behind||q.behind)continue
-          const tip=factor=>({x:p.x+(q.x-p.x)*factor,y:p.y+(q.y-p.y)*factor})
-          c.save();c.globalAlpha=.72-u*.58;c.strokeStyle='#ffe4bd';c.lineWidth=1.0
-          seg(c,tip(Math.max(0,u-.35)),tip(u))
-          c.restore();continue
-        }
+        const x=target?.x??f.targetX,z=target?.z??f.targetZ
         const src=h0+(f.entityType==='archer'?1.46:6),dest=this.map.groundY(x,z)+1.2
         const pt=a=>this.project(f.x+(x-f.x)*a,f.z+(z-f.z)*a,src*(1-a)+dest*a+6.6*a*(1-a))
         c.lineWidth=2;c.strokeStyle='#482b1b';seg(c,pt(u),pt(u-.09))
@@ -639,13 +679,15 @@ export class Battle extends View{
     if(this.map.range)grenadeOverlay(this,state)
   }
   dispose(){
+    this.fortView?.dispose()
     this.village?.dispose()
     this.volley?.dispose()
     this.studio?.dispose()
     this.workshops?.dispose()
     this.caravans.dispose()
     this.supportModels?.dispose()
-    this.actors?.dispose();this.next?.dispose();this.veteran?.dispose();this.jaeger?.dispose();this.grenadier?.dispose();this.rangeGuns?.dispose()
+    this.actors?.dispose();this.rangeGuns?.dispose()
+    for(const rig of Object.values(this.rigs))rig.dispose()
     const meshes=new Set(),mats=new Set()
     this.scene.traverse(o=>{if(o.geometry)meshes.add(o.geometry);if(Array.isArray(o.material))o.material.forEach(m=>mats.add(m));else if(o.material)mats.add(o.material);if(o.isInstancedMesh)o.dispose()})
     for(const m of meshes)m.dispose()

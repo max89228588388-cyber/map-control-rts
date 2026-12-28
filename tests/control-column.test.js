@@ -13,11 +13,15 @@ const game=()=>new ControlGame({bots:[false,false],random:()=>.98})
 test('one icon per available formation, with names in hints and keys only for field orders',()=>{
   const musket={role:'musketeer',formation:'square'},horse={role:'reiter',formation:'column'}
   const html=formationBar([musket])
-  assert.deepEqual(Array.from(html.matchAll(/data-grid="(.)"/g),m=>m[1]),['L','K','X','C'])
+  assert.deepEqual(Array.from(html.matchAll(/data-grid="(.)"/g),m=>m[1]),['T','Y','U','I'])
   assert.equal(html.replace(/<[^>]*>/g,''),'')
   for(const title of ['Линия','Колонна','Три шеренги','Каре'])assert.ok(html.includes('data-hint="'+title))
   assert.match(html,/formation:square"[^>]*aria-pressed="true"/)
   assert.match(formationBar([musket,horse]),/formation:column"[^>]*aria-pressed="mixed"/)
+  for(const role of Object.keys(MARCH_SPEED)){
+    const slots=Array.from(formationBar([{role}]).matchAll(/formation:(\w+)" data-grid="(.)"/g),m=>m[1]+m[2])
+    assert.deepEqual(slots.slice(0,2),['columnT',role==='jaeger'?'skirmishY':'lineY'])
+  }
   assert.doesNotMatch(formationBar([horse]),/formation:(ranks|square)/)
   assert.equal(formationBar([{role:'tow'},{role:'fieldgun'}]),'')
   const practice=formationBar([musket],true)
@@ -71,6 +75,8 @@ test('three abreast for foot and mounted companies, with a centred partial last 
 
 test('marchers fall in near the start of a long order and retain the destination across changes',()=>{
   const g=game(),a=place(g,'musketeer')
+  // Isolate straight cross-country file spacing from the faster curved road.
+  g.nav.tracks=null
   assert.equal(cmd(g,a,'order',{x:53,z:267,angle:0,mode:'move'}),'')
   assert.equal(form(g,a),'')
   run(g,12)

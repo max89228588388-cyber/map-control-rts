@@ -1,6 +1,7 @@
+import {GUN,initPiece,posts} from './battery.js'
 import {ControlGame} from './control.js'
 import {controlMap} from './control-map.js'
-import {JOBS,MAX_COMPANIES,AMMO_CAP,MAX_RANK,RANKS,RANK_BONUS,companySize,isSupport,isCavalry,canColumn} from './control-rules.js'
+import {JOBS,MAX_COMPANIES,AMMO_CAP,MAX_RANK,RANKS,RANK_BONUS,companySize,isSupport,isCavalry,usesSlot,canColumn,canForm,setCompanyRank} from './control-rules.js'
 import {centre,bearing,distance,deployment} from './range-tactics.js'
 import {positionCrew} from './range-crew.js'
 import {setFiles} from './control-tactics.js'
@@ -15,7 +16,7 @@ function practiceMap(){
   return map
 }
 const ids=group=>group.map(u=>u.id)
-const shapes=['line','ranks','square','column']
+const shapes=['line','ranks','square','column','skirmish','tercio']
 const defaultTeams=[false,true]
 
 export class PracticeGame extends ControlGame{
@@ -39,7 +40,7 @@ export class PracticeGame extends ControlGame{
   }
   // The cap applies to the saved lineup too, including fallen companies.
   deployed(team){
-    return this.layout.filter(q=>q.team===team&&q.role!=='balloon'&&!isSupport(q.role)).length
+    return this.layout.filter(q=>q.team===team&&usesSlot(q.role)).length
   }
   // Plan a real company without modifying the world on mouse move.
   plan({role,team=this.playerTeam,x,z,angle,rank=0,formation='line'}){
@@ -49,20 +50,21 @@ export class PracticeGame extends ControlGame{
        angle!=null&&!Number.isFinite(angle))return {error:'Укажите место на поле'}
     if(role==='balloon')return {spec:{role,team,x,z},points:[{x,z,angle:0}]}
     const support=isSupport(role),gun=role==='fieldgun'
-    if(!support&&this.deployed(team)>=MAX_COMPANIES)return {error:'В расстановке уже '+MAX_COMPANIES+' боевых отрядов этой стороны'}
+    if(usesSlot(role)&&this.deployed(team)>=MAX_COMPANIES)return {error:'В расстановке уже '+MAX_COMPANIES+' отрядов пехоты и конницы этой стороны'}
     angle??=bearing(this.camps[team],this.camps[1-team])
-    if(role!=='musketeer'&&!(formation==='column'&&canColumn(role)))formation='line'
+    if(!canForm(role,formation)||role==='jaeger'&&formation==='line')
+      formation=role==='jaeger'?'skirmish':'line'
     const spec={role,team,x,z,angle,rank:support?0:rank,formation}
-    const count=gun||support?1:companySize(role)
+    const count=gun?GUN.pieces:support?1:companySize(role)
     const members=Array.from({length:count},(_,id)=>({
       id,x,z,type:gun?role:isCavalry(role)?'rider':support?'wagon':role==='pikeman'?role:'musketeer',
-      rangeSquad:'preview',crew:gun,formation:formation==='line'?null:formation,
+      rangeSquad:'preview',crew:gun,variant:role,formation:['line','skirmish'].includes(formation)?null:formation,
       fileRow:Math.floor(id/Math.ceil(count/3)),guard:formation==='ranks'&&id<Math.ceil(count/3)
     }))
     const nav=this.navigation(members[0])
     if(isCavalry(role)&&!nav.free(x,z)&&this.map.inForest(x,z))
       return {spec,points:[],error:'Коннице доступна только опушка леса.'}
-    const points=deployment(this,members,x,z,angle)
+    const points=gun?posts(spec,angle):deployment(this,members,x,z,angle)
     const radius=support?2.7:gun?2:isCavalry(role)?1.25:.7
     const blocked=points.length!==count||distance(centre(points),spec)>3||
       points.some(p=>!nav.free(p.x,p.z)||this.units.some(u=>u.hp>0&&distance(u,p)<radius+(u.support?2.4:u.crew?1.6:u.type==='rider'?1:.52)))
@@ -86,7 +88,7 @@ export class PracticeGame extends ControlGame{
     const events=this.events.length
     const group=this.muster(team,role)
     const key=group[0].rangeSquad,c=this.companies.get(key)
-    c.rank=rank;c.xp=RANKS[rank]
+    setCompanyRank(c,rank);c.xp=RANKS[rank]
     for(const p of points){
       const u=group[p.id]
       this.clearOrder(u)
@@ -94,16 +96,19 @@ export class PracticeGame extends ControlGame{
         angle:p.angle,rangeFacing:p.angle,rangePost:{...p,id:u.id},rank,anim:'idle',speed:0})
       if(u.baseAccuracy)u.accuracy=u.baseAccuracy+RANK_BONUS[rank].accuracy/100
       if(u.crew){
+        initPiece(u,key,p.id,1)
         for(const man of u.crew)man.rank=rank
         positionCrew(u,this.time,0)
       }
       if(u.support){
-        u.mode=role==='evac'?'auto':'hold'
+        u.rangePost=null
+        u.mode=role==='tow'?'hold':'auto'
         for(const m of u.staff??[])Object.assign(m,{x:p.x,z:p.z,angle})
       }
     }
-    if(formation!=='line'){
-      setFiles(this,c,group,formation,angle)
+    // A drill uses the explicitly previewed shape, even when camp recruits march in threes.
+    if(canColumn(role)){
+      setFiles(this,c,group,['line','skirmish'].includes(formation)?null:formation,angle)
       for(const u of group)u.bayonetNext=this.time
     }
     this.events.length=events
@@ -137,10 +142,10 @@ export class PracticeGame extends ControlGame{
     if(cmd?.action==='recruit')return 'Выберите отряд в меню полигона'
     // A manual order takes priority over the demonstration attack.
     const target=this.get(cmd?.target)
-    if(cmd?.action==='order'&&target?.team===1-team&&!this.canSee(team,target))
+    if(cmd?.action==='order'&&target?.team===1-team&&!target.ambush&&!this.canSee(team,target))
       cmd={...cmd,target:null,mode:'attack',x:target.x,z:target.z}
     const error=super.command(team,cmd)
-    if(!error&&(['order','retreat','escort','unescort'].includes(cmd.action)||cmd.action==='formation'&&cmd.append)){
+    if(!error&&(['order','retreat','escort','unescort','fortify','hold','halt','ambush','chop','stakes','dismantle'].includes(cmd.action)||cmd.action==='formation'&&cmd.append)){
       for(const u of this.selected(cmd.ids??[],team)){
         const c=this.companies.get(u.rangeSquad)
         if(c)c.practiceTarget=null
@@ -150,10 +155,10 @@ export class PracticeGame extends ControlGame{
     return error
   }
   advance(team){
-    const foes=this.army(1-team,true).map(group=>({group,at:centre(group)}))
+    const foes=this.army(1-team,true).filter(group=>!group[0].ambush).map(group=>({group,at:centre(group)}))
     for(const group of this.army(team)){
       const u=group[0],c=this.companies.get(u.rangeSquad)
-      if(!c||c.escortFor||u.retreating||u.towedBy||u.type==='gunner')continue
+      if(!c||c.recovering||c.escortFor||c.fortId||c.woodwork||u.retreating||u.towedBy||u.type==='gunner')continue
       if(!foes.length){c.practiceTarget=null;continue}
       const mid=centre(group)
       const score=q=>distance(mid,q.at)+(q.group[0].support?1000:0)

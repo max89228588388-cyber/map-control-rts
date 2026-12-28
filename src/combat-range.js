@@ -1,7 +1,10 @@
+import {GUN,initPiece,phase,stepPiece,batteryOrder,impact,batteryCrew,pieces,posts} from './battery.js'
 import {GRENADE,evadeGrenade} from './range-grenade.js'
-import {positionCrew,livingCrew,crewRate} from './range-crew.js'
-import {bayonetCapable,bearing,centre,deployment,firingLine,inGunArc,isMelee,isShooter,offset,reachFrom,squads} from './range-tactics.js'
+import {positionCrew,livingCrew} from './range-crew.js'
+import {bearing,centre,deployment,firingLine,inGunArc,isMelee,isShooter,offset,reachFrom,squads} from './range-tactics.js'
 import {Game} from './sim.js'
+import {RIFLE,rifleAim} from './range-reload.js'
+import {bayonetOptions,meleeAim,meleeDamage,meleePace,occupiedTargets,openRifle,pairOpponents} from './range-melee.js'
 import {clamp} from './map.js'
 import {buildingBetween,coverAlong,coverFacing,coverPoint,coverSide,crosses,inBox} from './cover-geometry.js'
 import {leaveHouse,wallDistance} from './control-shelters.js'
@@ -13,25 +16,19 @@ export const RANGE_DEFENCE_LEASH=4.6
 const CONTACT_DEPTH=32, CONTACT_WIDTH=15
 const DUEL_ROW=[0,-1.4,1.4,-2.8,2.8,-4.2,4.2,-6,6,-8,8,-10,10,-12,12]
 export const RANGE_ACCURACY=.72
+export const AMBUSH_ACCURACY=.18
 export function shotAccuracy(u,target,range=u.range){
   const limit=range+target.radius, ratio=dist(u,target)/limit
-  return clamp((u.accuracy??RANGE_ACCURACY)+.12-.46*ratio**1.32,.16,.92)
+  const base=clamp((u.accuracy??RANGE_ACCURACY)+.12-.46*ratio**1.32,.16,.92)
+  return u.ambush||u.ambushShot?Math.min(.99,base+AMBUSH_ACCURACY):base
 }
-// Game balance, not a physical model of a cannon. Dispersion is uniform
-// by area: the angle is random and the radius uses the square root of a roll.
-export const RANGE_GUN_BLAST_RADIUS=3.2
-export function gunDispersion(distance){
-  return clamp(.65+distance*.032,.65,2.05)
-}
-export function gunImpactPoint(source,target,map,random){
-  const a=random()*Math.PI*2,r=Math.sqrt(random())*gunDispersion(dist(source,target))
-  return {x:clamp(target.x+r*Math.cos(a),1,map.width-1),z:clamp(target.z+r*Math.sin(a),1,map.height-1)}
-}
+export const RANGE_GUN_BLAST_RADIUS=GUN.blast
 export function gunRoundPoint(shot,ground,p){
   const {origin:o,targetX:tx,targetZ:tz}=shot
   const x=o.x+(tx-o.x)*p,z=o.z+(tz-o.z)*p
   const end=ground(tx,tz)+.13, parabola=4*p*(1-p)
-  const arc=2.2+dist(o,{x:tx,z:tz})*.044
+  if(shot.charge==='skip')return {x,z,y:ground(x,z)+.14+(1-p)*.88+.62*Math.abs(Math.sin(p*Math.PI*3))}
+  const arc=shot.charge==='grape'?.12:2.2+dist(o,{x:tx,z:tz})*.044
   return {x,z,y:Math.max(ground(x,z)+.13,o.y+(end-o.y)*p+arc*parabola)}
 }
 const box=(id,name,x,z,w,d,protection,height,stance)=>({id,name,x,z,w,d,protection,height,stance})
@@ -56,7 +53,7 @@ export function hillHeight(x,z){
   const p=ASSAULT_HILL,r=Math.hypot((x-p.x)/p.rx,(z-p.z)/p.rz)
   return p.height*(1-smooth((r-.18)/.82))
 }
-export const RANGE_DAGGER_DAMAGE=10
+export const RANGE_DAGGER_DAMAGE=4
 // How far from his post a pikeman reads a fight beside him and comes to it.
 const PIKE_SUPPORT=7
 const DAGGER_REACH=1.86,DAGGER_WINDUP=.32,DAGGER_RECOVERY=.92
@@ -70,6 +67,7 @@ export function uphillSpeed(ground,x,z,dx,dz){
   return 1-Math.min(.46,Math.max(0,slope-.025)*1.85)
 }
 export function occupiedStance(u){
+  if((u.ambush||u.ambushShot)&&!u.rangeDaggerTarget&&u.task!=='move')return 'kneel'
   if(u.type!=='musketeer'||u.bayonet||u.rangeRoom||u.rangeDaggerTarget||u.task==='move'||u.rangeCover?.slot.row!==0||u.rangeCover.slot.protectedSlot===false)return 'stand'
   return u.rangeCover.group.cover.stance
 }
@@ -127,7 +125,9 @@ export function makeCombatRange(scenario='free',blue='musketeer'){
           units.push(man)
         }
       }
-      units.push({type:'fieldgun',team,x:80+sign*29,z:67.5})
+      // Fixed batteries in the encounter must be able to exchange fire
+      // across the valley even if only the outermost crews survive.
+      for(const p of posts({x:80+sign*29,z:75.5},-sign*Math.PI/2))units.push({type:'fieldgun',team,x:p.x,z:p.z})
     }else if(hill){
       if(team){
         for(let i=0;i<RANGE_SQUAD_SIZE;i++)units.push(foot(1,83.3+Math.floor(i/4)*1.15,57+(i%4-1.5)*1.32))
@@ -137,7 +137,7 @@ export function makeCombatRange(scenario='free',blue='musketeer'){
         for(let i=0;i<RANGE_SQUAD_SIZE;i++)units.push(foot(0,57+Math.floor(i/4)*1.25,59+(i%4-1.5)*1.45))
         // On the musketeers' northern flank, clear of the gun.
         if(both)pikes(0,57,65.5)
-        units.push({type:'fieldgun',team:0,x:54,z:45})
+        for(const p of posts({x:54,z:45},Math.PI/2))units.push({type:'fieldgun',team:0,x:p.x,z:p.z})
       }
     }else if(scenario==='continue'){
       const front=team?to:from, back=front+(team?6:-6)
@@ -177,6 +177,7 @@ export class CombatRange extends Game{
     this.reformations=0
     if(scenario==='continue')for(const u of this.units)if(u.x===70||u.x===92)u.hp=18
     this.coverGroups=[]
+    this.closeSquads=new Set()
     this.scanRangeAt=0
     this.random=random
     this.misses=[0,0]
@@ -190,7 +191,7 @@ export class CombatRange extends Game{
       u.angle=u.team?-Math.PI/2:Math.PI/2
       if(u.type==='musketeer'){
         u.accuracy=RANGE_ACCURACY
-        if(variant==='jaeger')Object.assign(u,{range:28,accuracy:.91,damage:25,hp:60,maxHp:60})
+        if(variant==='jaeger')Object.assign(u,RIFLE)
         if(variant==='grenadier')Object.assign(u,{range:20,accuracy:.67,damage:24,hp:84,maxHp:84})
         u.look='next'
       }
@@ -200,9 +201,11 @@ export class CombatRange extends Game{
       }
       if(u.type==='fieldgun'){u.rangeLastShot=-Infinity;u.rangeFacing=u.angle}
     }
+    this.gunPads=[]
     this.guns=this.units.filter(u=>u.type==='fieldgun')
     for(const gun of this.guns){
-      gun.crew=Array.from({length:3},()=>{
+      initPiece(gun,gun.rangeSquad,this.guns.filter(m=>m.team===gun.team).indexOf(gun),1)
+      gun.crew=Array.from({length:GUN.men},()=>{
         const man=this.addUnit('gunner',gun.team,gun.x,gun.z)
         return Object.assign(man,{start:gun.start,parentId:gun.id,rangeSquad:gun.rangeSquad})
       })
@@ -372,7 +375,7 @@ export class CombatRange extends Game{
   // One click on cover seats one squad. Other selected squads form up behind
   // it, each retaining its own frontage. Dragging always sets a free angle.
   previewOrder(ids,x,z,coverId=null,facing=null,mode='auto',team=0){
-    const units=this.selected(ids,team).filter(u=>u.kind==='unit').filter(u=>!u.crew||livingCrew(u).length>=2)
+    const units=this.selected(ids,team).filter(u=>u.kind==='unit').filter(u=>!u.crew)
     let layout=null
     if(mode==='auto'&&facing==null){
       for(const group of squads(units)){
@@ -400,7 +403,9 @@ export class CombatRange extends Game{
   }
   updateMarch(){
     const checked=new Set()
+    this.closeSquads.clear()
     for(const u of this.units){
+      if(u.hp>0&&u.rangeDaggerTarget!=null)this.closeSquads.add(u.rangeSquad)
       if(u.rangeMarch&&u.task!=='move'&&!u.rangeSlot)u.rangeMarch=null
       u.rangeCohesion=1
     }
@@ -443,9 +448,14 @@ export class CombatRange extends Game{
     const target=this.get(targetId)
     if(target&&mode!=='stop'&&!this.canSee(team,target))return
     const attack=alive(target)&&!target.abandoned&&target.team===1-team&&
-      (target.kind==='unit'||this.map.control&&target.kind==='building')&&mode!=='stop'
-    const units=this.selected(ids.map(id=>this.get(id)?.parentId??id),team).filter(u=>u.kind==='unit'&&
-      (!u.crew||!u.abandoned&&(mode==='stop'||livingCrew(u).length>=2||attack)))
+      (target.kind==='unit'||this.map.control&&(target.kind==='building'||target.wounded))&&mode!=='stop'
+    const selected=this.selected(ids.map(id=>this.get(id)?.parentId??id),team).filter(u=>u.kind==='unit'&&!u.abandoned&&!u.towedBy)
+    const guns=selected.filter(u=>u.crew)
+    const units=selected.filter(u=>!u.crew)
+    if(guns.length&&!this.rangeResult&&(mode==='stop'||Number.isFinite(x+z))){
+      const error=batteryOrder(this,guns,x,z,target,mode,facing)
+      if(!units.length)return error
+    }
     if(!units.length||mode!=='stop'&&!Number.isFinite(x+z)||this.rangeResult)return
     this.haltExchange();this.resetDefence(team)
     const groups=squads(units)
@@ -453,8 +463,8 @@ export class CombatRange extends Game{
       for(const members of groups){
         // A focus-fire order within reach should not evict a garrison or
         // force a kneeling line to advance into the open.
-        const anchored=members.every(u=>u.rangeCover&&u.task!=='move'&&!isMelee(u))&&
-          this.units.some(t=>alive(t)&&t.rangeSquad===target.rangeSquad&&members.some(u=>this.canHit(u,t)))
+        const anchored=members.every(u=>(u.ambush||u.rangeCover)&&u.task!=='move'&&!isMelee(u))&&
+          (target.wounded||target.kind==='building'?members.some(u=>this.canHit(u,target)):this.units.some(t=>alive(t)&&t.rangeSquad===target.rangeSquad&&members.some(u=>this.canHit(u,t))))
         for(const u of members)this.clearOrder(u,anchored)
         this.beginAttack(members,target,anchored)
       }
@@ -498,9 +508,12 @@ export class CombatRange extends Game{
   }
   beginAttack(group,target,anchored=false){
     if(!group.length||group[0].type==='gunner')return
-    const members=target.kind==='building'?[target.id]:this.units.filter(t=>t.team===target.team&&
-      t.rangeSquad===target.rangeSquad&&alive(t)&&!(this.map.control&&t.crew)).map(t=>t.id)
+    const members=target.kind==='building'||target.wounded?[target.id]:this.units.filter(t=>t.team===target.team&&
+      t.rangeSquad===target.rangeSquad&&alive(t)&&!t.crew).map(t=>t.id)
     const pack={members,anchor:target.id,anchored}
+    const attackers=group.filter(u=>isMelee(u)&&!u.guard)
+    const pairs=openRifle(target)&&attackers.length?pairOpponents(this,attackers,
+      members.map(id=>this.get(id)).filter(t=>this.canSee(group[0].team,t))):null
     for(const u of group){
       if(!anchored){
         this.vacateCover(u)
@@ -508,7 +521,7 @@ export class CombatRange extends Game{
       }
       u.rangeMarch=u.rangeSlot=null
       u.silent=false;u.rangeHold=false;u.rangeAttack=pack;u.rangeUnreachable=null;u.rangeRetryAt=0
-      this.assign(u,'attack',this.pickSquadTarget(u))
+      this.assign(u,'attack',pairs?.get(u)??this.pickSquadTarget(u))
     }
     this.planAttack(group)
   }
@@ -522,7 +535,7 @@ export class CombatRange extends Game{
   }
   planAttack(group){
     const first=group[0],pack=first.rangeAttack
-    if(!isShooter(first)||pack.anchored||group.every(isMelee))return
+    if(!isShooter(first)||first.variant==='jaeger'||pack.anchored||group.every(isMelee))return
     const targets=this.attackTargets(first)
     if(!targets.length)return
     pack.pursuit=first.variant==='reiter'&&targets.some(t=>this.fleeing(first,t))
@@ -557,13 +570,18 @@ export class CombatRange extends Game{
     }
     this.startMarch(group)
   }
-  toggleBayonets(ids,team=0){
+  setBayonets(group,fix){
+    if(!group.some(m=>!!m.bayonet!==fix))return
+    const options=bayonetOptions(this,group)
+    if(options.ready.some(m=>!!m.bayonet!==fix))
+      this.toggleBayonets([group[0].id],group[0].team,{...options,fix})
+  }
+  toggleBayonets(ids,team=0,options=null){
     if(this.rangeResult)return false
-    const units=this.selected(this.squadSelection(ids,team),team).filter(u=>bayonetCapable(u)&&!u.rangeRoom&&!u.rangeEnter)
-    const enabled=units.some(u=>!u.bayonet)
-    for(const group of squads(units)){
+    const {ready,fix:enabled}=options??bayonetOptions(this,this.selected(this.squadSelection(ids,team),team))
+    for(const group of squads(ready.filter(u=>!!u.bayonet!==enabled))){
       const enemy=this.get(group[0].targetId)
-      if(group.some(u=>!!u.bayonet!==enabled))this.event(enabled?'bayonetFix':'bayonetOff',group[0],centre(group))
+      this.event(enabled?'bayonetFix':'bayonetOff',group[0],centre(group))
       for(const u of group){
         u.bayonet=enabled;u.bayonetWindup=null
         u.rangeDaggerTarget=u.strikeId=u.focusId=null
@@ -578,6 +596,11 @@ export class CombatRange extends Game{
     const pack=u.rangeAttack
     let targets=this.attackTargets(u)
     if(!targets.length)return null
+    if(isMelee(u)&&!u.guard&&targets.every(openRifle)){
+      const taken=occupiedTargets(this,u)
+      const free=targets.filter(t=>!taken.has(t.id)&&t.id!==u.rangeUnreachable)
+      if(free.length)targets=free
+    }
     const reachable=targets.filter(t=>this.canHit(u,t))
     if(reachable.length)targets=reachable
     const loads=new Map()
@@ -611,16 +634,25 @@ export class CombatRange extends Game{
     }
   }
   meleeThreat(u){
-    if(u.rangeRoom||u.task==='move'||u.bayonet)return null
-    const threats=this.units.filter(t=>t.team!==u.team&&isMelee(t)&&alive(t)&&
-      dist(t,u)<=this.combatReach(t,u)+u.radius+.17&&
-      (t.strikeId===u.id||t.task==='attack'&&t.targetId===u.id||t.task!=='move'&&t.focusId===u.id||
-      u.rangeMeleeAttacker===t.id&&this.time<(u.rangeMeleeUntil??0)))
-    return threats.sort((a,b)=>dist(u,a)-dist(u,b)||a.id-b.id)[0]
+    if(u.rangeRoom||u.bayonet||u.retreating)return null
+    let closest=null,best=Infinity
+    for(const t of this.units){
+      if(t.team===u.team||!isMelee(t)||!alive(t)||t.retreating||t.task==='move')continue
+      const id=meleeAim(t)
+      if(id!==u.id&&!(id==null&&u.rangeMeleeAttacker===t.id&&this.time<u.rangeMeleeUntil))continue
+      const d=dist(t,u)
+      if(d<best&&d<=this.combatReach(t,u)+u.radius+.17&&this.canTieUp(t,u)){closest=t;best=d}
+    }
+    return closest
+  }
+  canTieUp(t,u){return true}
+  inCloseFight(u){
+    return openRifle(u)&&this.closeSquads.has(u.rangeSquad)
   }
   fightDagger(u,t,dt){
     const change=u.rangeDaggerTarget!==t.id
     u.rangeDaggerTarget=t.id
+    this.closeSquads.add(u.rangeSquad)
     u.windup=0;u.strikeId=null
     u.cd=Math.max(0,u.cd-dt)
     u.anim='attack'
@@ -638,8 +670,8 @@ export class CombatRange extends Game{
       return
     }
     this.event('dagger',u,{sourceId:u.id,targetId:t.id,targetType:t.type,duration:.26})
-    this.hit(t,u,u.variant==='jaeger'?5:RANGE_DAGGER_DAMAGE)
-    u.rangeDaggerAt=this.time;u.rangeDaggerStart=this.time+DAGGER_RECOVERY
+    this.hit(t,u,u.variant==='jaeger'?2:t.type==='rider'?7:RANGE_DAGGER_DAMAGE,true)
+    u.rangeDaggerAt=this.time;u.rangeDaggerStart=this.time+DAGGER_RECOVERY+meleePace(u)
     u.rangeDaggerNext=u.rangeDaggerReady=u.rangeDaggerStart+DAGGER_WINDUP
   }
   approach(u,x,z,reach,dt){
@@ -667,38 +699,23 @@ export class CombatRange extends Game{
       const aim=lead&&this.navigation(u).line(t.x,t.z,ahead.x,ahead.z)?ahead:t
       return this.approach(u,aim.x,aim.z,spacing,dt)>=0
     }
-    if(!isMelee(u)||!t.parentId||this.get(t.parentId)?.anim!=='walk')return false
+    if(!isMelee(u)||t.type!=='gunner'||(this.get(t.parentId)??t).anim!=='walk')return false
     // A rolling gun moves past the tip of the weapon during a thrust. Keep
     // closing to body spacing, but still check actual weapon reach on impact.
     return this.approach(u,t.x,t.z,u.radius+t.radius+.16,dt)>=0
   }
   displace(u,dx,dz){
-    if(u.crew&&!u.retreating&&!u.towedBy&&livingCrew(u).length<2)return false
+    if(u.crew&&!u.towedBy)return false
     return super.displace(u,dx,dz)
   }
   updateRangeUnit(u,dt){
-    if(u.grenadeThrow){
-      if(this.time<u.grenadeThrow.release+GRENADE.recovery){
-        u.angle=u.grenadeThrow.angle;u.anim='idle';u.cd-=dt
-        return
-      }
-      u.grenadeThrow=null
-    }
-    const rate=u.crew?crewRate(u):1
-    if(u.crew){
-      if(!rate)return
-      if(rate<.5){
-        if(u.task==='move'||u.task==='patrol')this.assign(u,'idle')
-        u.homeX=u.x;u.homeZ=u.z;u.speed=0
-      }
-      // Scale travel speed without shortening the physics timestep.
-      u.rangeCohesion=rate
-    }
+    if(u.battery)return stepPiece(this,u,dt)
     this.trackSquadOrder(u)
     if(u.bayonet&&u.task==='attack'&&(!this.map.control||u.variant==='grenadier'))u.rangeCohesion*=1.58
     if(isShooter(u)){
-      const threat=this.meleeThreat(u)
+      const threat=u.task!=='move'&&this.meleeThreat(u)
       if(threat){this.fightDagger(u,threat,dt);return}
+      if(u.rangeDaggerTarget!=null){u.scan=0;u.focusId=null}
       u.rangeDaggerTarget=null;u.rangeDaggerStart=-Infinity
     }
     // Windup runs in updateUnit, bypassing fight until the strike.
@@ -706,22 +723,19 @@ export class CombatRange extends Game{
       const t=this.get(u.strikeId)
       if(alive(t)&&!t.rangeRoom)this.pursue(u,t,dt)
     }
-    // A target can disappear over a crest or leave the sector while the
-    // gun is aiming. Cancel that attempt before the reload timer starts.
-    if(u.windup>0&&u.windup<=dt*rate&&!isMelee(u)){
+    // Cancel an obstructed shot before the reload timer starts.
+    if(u.windup>0&&u.windup<=dt&&!isMelee(u)){
       const t=this.get(u.strikeId)
-      if(!alive(t)||!this.canHit(u,t)||u.crew&&u.task!=='attack'&&!inGunArc(u,t)){
+      if(!alive(t)||!this.canHit(u,t)){
         u.windup=u.scan=0
         u.strikeId=u.focusId=null
       }
     }
     const targetId=u.targetId,priorCooldown=u.cd
-    this.updateUnit(u,dt,dt*rate)
+    this.updateUnit(u,dt,dt)
+    if(u.type==='pikeman'&&priorCooldown<=0&&u.cd>0)u.cd+=meleePace(u)
     if(u.rangeFacing!=null&&u.task==='idle'&&u.anim==='idle')
       this.turn(u,Math.sin(u.rangeFacing),Math.cos(u.rangeFacing),dt)
-    // Reload choreography is stationary. The animation resumes from the
-    // same phase after a reposition instead of jumping past its props.
-    if(u.type==='fieldgun'&&u.anim==='walk'&&priorCooldown>0&&Number.isFinite(u.rangeLastShot))u.cd=priorCooldown
     if(u.rangeAttack&&u.task!=='attack'&&alive(this.get(targetId))){
       u.rangeUnreachable=targetId
       u.rangeRetryAt=this.time+.40
@@ -958,7 +972,7 @@ export class CombatRange extends Game{
     const available=this.units.filter(u=>alive(u)&&!u.parentId&&!u.abandoned&&!u.towedBy&&u.type!=='gunner')
     for(const u of available){
       const p=u.rangePost
-      if(!p||u.task!=='idle'||u.rangeRoom||u.anim==='attack'||dist(u,p)<.24||u.crew&&livingCrew(u).length<2)continue
+      if(u.crew||!p||u.task!=='idle'||u.rangeRoom||u.anim==='attack'||dist(u,p)<.24||this.inCloseFight(u))continue
       if(available.some(a=>a!==u&&dist(a,p)<u.radius+a.radius+.04))continue
       this.assign(u,'move',null,p.x,p.z)
     }
@@ -970,12 +984,7 @@ export class CombatRange extends Game{
       const first=group[0],ai=first.team&&this.redAdvance&&this.map.relief
       if(first.support||group.some(u=>u.dodgeUntil>this.time))continue
       const active=group.filter(u=>u.rangeAttack)
-      if(first.type==='fieldgun'&&livingCrew(first).length<2){
-        if(active.length&&!this.canHit(first,this.get(first.targetId)??first)){
-          this.clearOrder(first,true)
-        }
-        continue
-      }
+      if(first.crew)continue
       const patrol=group.filter(u=>u.rangePatrol)
       if(patrol.length){
         if(active.length){
@@ -1004,11 +1013,9 @@ export class CombatRange extends Game{
           continue
         }
         const enemy=current[0]
-        if(ai&&first.variant==='grenadier'&&!first.bayonet&&enemy.type!=='pikeman'&&
+        if(ai&&first.variant==='grenadier'&&group.some(u=>!u.bayonet)&&enemy.type!=='pikeman'&&
           (group.some(u=>u.cd>0)||dist(centre(group),centre(current))<9)){
-          this.event('bayonetFix',first,centre(group))
-          for(const u of group){u.bayonet=true;u.windup=0;u.strikeId=null;u.bayonetNext=this.time+.65}
-          this.beginAttack(group,enemy)
+          this.setBayonets(group,true)
         }else this.planAttack(active)
         continue
       }
@@ -1034,18 +1041,30 @@ export class CombatRange extends Game{
   }
   enemy(u){
     if(u.type==='gunner'||u.task==='move'||u.silent&&!isMelee(u))return null
-    let closest=null,support=null,best=Infinity
+    let closest=null,support=null,best=Infinity,taken,occupied=null
     const joins=u.type==='pikeman'&&u.task==='idle'&&!u.rangeHold
-    for(const t of this.units)if(t.team!==u.team&&alive(t)&&!t.abandoned&&!(this.map.control&&t.crew)){
+    for(const t of this.units)if(t.team!==u.team&&alive(t)&&!t.abandoned&&!t.crew){
       const d=dist(u,t)
       if(d>=best||d>Math.max(joins?PIKE_SUPPORT:0,this.combatReach(u,t)+t.radius))continue
       if(!this.canSee(u.team,t)||!this.canTarget(u,t))continue
       if(u.type==='fieldgun'&&!inGunArc(u,t))continue
-      if(u.type==='musketeer'&&!u.rangeRoom&&u.formation!=='square'&&u.rangeFacing!=null&&d>4&&Math.cos(bearing(u,t)-u.rangeFacing)<0)continue
+      if(u.type==='musketeer'&&u.variant!=='jaeger'&&!u.rangeRoom&&u.formation!=='square'&&u.rangeFacing!=null&&d>4&&Math.cos(bearing(u,t)-u.rangeFacing)<0&&!this.inCloseFight(u))continue
       if(this.lane(u,t).blocked)continue
-      if(d<=this.combatReach(u,t)+t.radius){best=d;closest=t}
+      if(d<=this.combatReach(u,t)+t.radius){
+        // In a spontaneous encounter prefer a free rifleman in reach.
+        // If all are engaged, help the closest friendly fighter.
+        if(isMelee(u)&&!u.guard&&openRifle(t)){
+          taken??=occupiedTargets(this,u)
+          if(taken.has(t.id)){
+            if(!occupied||d<dist(u,occupied))occupied=t
+            continue
+          }
+        }
+        best=d;closest=t
+      }
       else if(joins&&this.clinch(u,t)&&(!support||d<dist(u,support)))support=t
     }
+    closest??=occupied
     u.rangeSupport=closest?null:support?.id??null
     return closest??support
   }
@@ -1071,7 +1090,7 @@ export class CombatRange extends Game{
         if(this.time<(u.bayonetNext??0))return
         if(u.bayonetWindup?.id!==t.id)u.bayonetWindup={id:t.id,at:this.time+.27}
         if(this.time>=u.bayonetWindup.at){
-          u.bayonetWindup=null;u.bayonetAt=this.time;u.bayonetNext=this.time+1.05
+          u.bayonetWindup=null;u.bayonetAt=this.time;u.bayonetNext=this.time+1.05+meleePace(u)
           this.strike(u,t)
         }
       }else if(u.cd<=0){
@@ -1079,21 +1098,30 @@ export class CombatRange extends Game{
       }
       return
     }
-    if(u.type==='fieldgun'){
-      if(u.task==='attack')u.rangeFacing=bearing(u,t)
-      if(this.lane(u,t).blocked){
-        if((u.team&&this.redAdvance||this.map.control&&u.task==='attack')&&livingCrew(u).length>=2){
-          if(!u.gunRoute||this.time>=u.gunRoute.until){
-            const p=firingLine(this,[u],[t])[0]
-            u.gunRoute=p?{...p,until:this.time+2}:null
-          }
-          if(u.gunRoute)this.approach(u,u.gunRoute.x,u.gunRoute.z,0,dt)
-        }else if(u.task==='attack'){u.rangeAttack=null;this.assign(u,'idle')}
+    if(u.battery)return
+    if(u.variant==='jaeger'){
+      // Each rifle stops at its own first clear shot. Only look for a new
+      // firing position when the current target is masked by terrain.
+      let clear=this.canHit(u,t)
+      if(!clear&&u.rangeAttack&&this.time>=(u.nextPick??0)){
+        const next=this.pickSquadTarget(u)
+        if(next&&next!==t){u.targetId=next.id;t=next;clear=this.canHit(u,t)}
+        u.nextPick=this.time+.25
+      }
+      if(clear){
+        u.riflePost=null
+        super.fight(u,t,dt)
+        if(u.windup>0)u.windup=rifleAim(u)
         return
       }
-      u.gunRoute=null
-      if(d>reach&&(u.task==='idle'||livingCrew(u).length<2))return
-      return super.fight(u,t,dt)
+      if(u.task!=='attack'||u.rangeAttack?.anchored||u.ambush)return
+      if(dist(u,t)>this.combatReach(u,t)+t.radius)return super.fight(u,t,dt)
+      if(!u.riflePost||this.time>=u.riflePost.until){
+        const post=firingLine(this,[u],[t])[0]??t
+        u.riflePost={x:post.x,z:post.z,until:this.time+1}
+      }
+      this.approach(u,u.riflePost.x,u.riflePost.z,0,dt)
+      return
     }
     if(u.variant==='reiter'&&u.task==='attack'&&(u.rangeAttack?.pursuit||this.fleeing(u,t))){
       if(u.cd<=0&&!this.canHit(u,t)&&u.rangeAttack&&this.time>=(u.nextPick??0)){
@@ -1105,9 +1133,22 @@ export class CombatRange extends Game{
       if(u.cd<=0&&this.canHit(u,t))super.fight(u,t,dt)
       return
     }
+    // In a fragmented line, take a clear shot at the ordered squad even
+    // if the original mark is on the far flank or behind a crest.
+    if(this.inCloseFight(u)){
+      if(d<=reach&&!this.lane(u,t).blocked)return super.fight(u,t,dt)
+      if(u.rangeAttack&&u.cd<=0&&this.time>=(u.nextPick??0)){
+        u.nextPick=this.time+.25
+        const next=this.pickSquadTarget(u)
+        if(next&&this.canHit(u,next)){
+          u.targetId=next.id
+          return super.fight(u,next,dt)
+        }
+      }
+    }
     // On contact, men already in range return fire immediately while the
     // remaining files take up their firing positions.
-    if(u.rangePatrol&&!u.formation&&u.cd<=0&&d<=reach&&!this.lane(u,t).blocked)
+    if(d<=reach&&(u.rangePatrol||u.rangeAttack?.returnFire)&&!u.formation&&u.cd<=0&&!this.lane(u,t).blocked)
       return super.fight(u,t,dt)
     const slot=u.rangeSlot
     if(slot&&dist(u,slot)>.15){
@@ -1145,19 +1186,63 @@ export class CombatRange extends Game{
     super.fight(u,t,dt)
   }
   fireGun(u,t){
-    if(!alive(u)||!livingCrew(u).length||this.map.control&&!this.payShot(u))return
+    if(!alive(u)||u.abandoned||u.towedBy||u.silent||!livingCrew(u).length||u.battery.phase!=='ready'||
+      dist(u,t)>this.combatReach(u,t)+(t.radius??0)||this.lane(u,t).blocked||this.map.control&&!this.payShot(u))return
+    const point=impact(this,u,t),charge=u.battery.charge
     u.rangeLastShot=this.time
     this.shots[u.team]++
-    const point=gunImpactPoint(u,t,this.map,this.random)
-    const dx=t.x-u.x,dz=t.z-u.z,length=Math.hypot(dx,dz)||1
-    const duration=clamp(dist(u,point)/37,.48,1.3)
-    const origin={targetId:null,targetX:point.x,targetZ:point.z,sourceId:u.id,directionX:dx/length,directionZ:dz/length,launchedAt:this.time}
+    const dx=point.x-u.x,dz=point.z-u.z,length=Math.hypot(dx,dz)||1
+    const duration=charge==='grape'?.24:clamp(length/39,.4,1.8)
+    const origin={targetId:null,targetX:point.x,targetZ:point.z,sourceId:u.id,directionX:dx/length,directionZ:dz/length,
+      launchedAt:this.time,charge,squad:u.rangeSquad}
     this.event('shot',u,{...origin,duration})
     this.event('muzzle',u,{...origin,duration:4.2})
     this.inFlight.push({type:u.type,team:u.team,attackerId:u.id,targetX:point.x,targetZ:point.z,damage:u.damage,time:this.time+duration,
-      passAt:this.time+duration*.3,x:u.x+.3*(point.x-u.x),z:u.z+.3*(point.z-u.z)})
+      origin:{x:u.x,z:u.z,type:u.type},charge,squad:u.rangeSquad,rank:u.rank,
+      passAt:this.time+duration*.3,x:u.x+.3*dx,z:u.z+.3*dz})
+    phase(u,'recoil',GUN.recoil)
+    u.cd=GUN.recoil+GUN.load
+    u.battery.tracking=null
+  }
+  resolveBatteryRound(shot){
+    const p={x:shot.targetX,z:shot.targetZ,team:shot.team,type:shot.type},o=shot.origin
+    const a=bearing(o,p),len=dist(o,p),dx=Math.sin(a),dz=Math.cos(a)
+    const grape=shot.charge==='grape',skip=shot.charge==='skip'
+    const dust=(q,r)=>this.event('gunImpact',{...p,...q},{duration:skip?1.2:2.4,radius:r})
+    if(skip)for(const d of [-5,0,5])dust(offset(p,a,0,d),1.1)
+    else if(!grape)dust(p,2)
+    let hit=false
+    const sheltered=new Set()
+    for(const t of this.wounded?.length?this.units.concat(this.wounded):this.units){
+      if(!alive(t)||t.crew||t.parentId===shot.attackerId)continue
+      const x=t.x-o.x,z=t.z-o.z,forward=x*dx+z*dz,cross=Math.abs(x*dz-z*dx)
+      if(forward<1.65)continue
+      const depth=forward-len
+      let factor=0
+      if(grape){
+        if(forward>17||cross>.38+forward*.32)continue
+        factor=(1-forward*.027)*(1-.35*cross/(.38+forward*.32))
+      }else if(skip){
+        if(depth< -7||depth>8||cross>1.03)continue
+        factor=(.91-.24*(depth+7)/15)*(1-.3*cross)
+      }else{
+        if(depth>=-2.5&&depth<=4.7&&cross<.76)factor=1.15-.19*cross-.037*Math.abs(depth)
+        factor=Math.max(factor,.74*(1-dist(t,p)/GUN.blast))
+        if(factor<=0)continue
+      }
+      const lane=this.lane(o,t)
+      if(lane.blocked)continue
+      const protection=grape?lane.multiplier:.68+.32*lane.multiplier
+      if(protection<1)sheltered.add(t.team)
+      this.hit(t,shot,Math.round(shot.damage*factor*protection))
+      hit=true
+    }
+    for(const team of sheltered)this.covered[team]++
+    if(hit)this.hits[shot.team]++
+    else this.misses[shot.team]++
   }
   explodeRound(shot){
+    if(shot.charge)return this.resolveBatteryRound(shot)
     const point={x:shot.targetX,z:shot.targetZ,team:shot.team,type:shot.type}
     const grenade=shot.type==='grenade'
     const radius=grenade?GRENADE.radius:RANGE_GUN_BLAST_RADIUS
@@ -1165,7 +1250,7 @@ export class CombatRange extends Game{
     let hit=false
     const protectedTeams=new Set()
     for(const t of this.wounded?.length?this.units.concat(this.wounded):this.units){
-      if(!alive(t)||this.map.control&&t.crew)continue
+      if(!alive(t)||t.crew)continue
       const d=dist(t,point)
       if(d>=radius)continue
       const cover=firingLane(point,t,null,this.map.cover,this.map.houses)
@@ -1189,7 +1274,7 @@ export class CombatRange extends Game{
     let victim=null,best=Infinity,inCell=false
     if(shot.origin){
       for(const u of this.wounded?.length?this.units.concat(this.wounded):this.units){
-        if(!alive(u)||u.id===shot.attackerId||this.map.control&&u.crew)continue
+        if(!alive(u)||u.id===shot.attackerId||u.crew)continue
         const d=dist(u,point)
         const same=cell>=0&&this.nav.cell(u.x,u.z)===cell
         if(!same&&(inCell||d>u.radius))continue
@@ -1208,7 +1293,9 @@ export class CombatRange extends Game{
       }
     }
     this.misses[shot.team]++
-    this.event('roundMiss',{...point,team:shot.team,type:shot.type},{duration:.54})
+    const dx=shot.targetX-(shot.origin?.x??shot.targetX),dz=shot.targetZ-(shot.origin?.z??shot.targetZ)
+    const length=Math.hypot(dx,dz)||1
+    this.event('roundMiss',{...point,team:shot.team,type:shot.type},{duration:.54,directionX:dx/length,directionZ:dz/length})
   }
   strike(u,t){
     if(isMelee(u)){
@@ -1216,7 +1303,7 @@ export class CombatRange extends Game{
       if(shelter?.indoor?wallDistance(shelter,u)<=1.8:
         dist(u,t)<=this.combatReach(u,t)+t.radius+.20||t.rangeRoom&&dist(u,house)<=house.w/2+1.2){
         t.rangeMeleeAttacker=u.id;t.rangeMeleeUntil=this.time+1.15
-        const damage=u.bayonet?(u.variant==='grenadier'?37:31):u.damage
+        const damage=meleeDamage(u,t)
         this.event(u.bayonet?'bayonet':'pike',u,{sourceId:u.id,targetId:t.id,targetType:t.type,duration:.24});this.hit(t,u,damage)
       }
       return
@@ -1231,14 +1318,22 @@ export class CombatRange extends Game{
     const chance=shotAccuracy(u,t,this.combatReach(u,t)),hit=this.random()<chance
     const dx=t.x-u.x,dz=t.z-u.z,length=Math.hypot(dx,dz)||1
     const scatter=hit?0:(.64+.88*this.random())*(this.random()<.5?-1:1)
-    const targetX=t.x-dz/length*scatter,targetZ=t.z+dx/length*scatter
+    let targetX=t.x-dz/length*scatter,targetZ=t.z+dx/length*scatter
     const duration=Math.max(.075,dist(u,{x:targetX,z:targetZ})/95)
+    // Apply the same lead before announcing the shot. The renderer and hit
+    // test must agree on one fixed point, even if the target turns away.
+    const time=this.time+duration
+    if(this.map.control&&t.anim==='walk'&&t.speed>0){
+      const lead=(time-this.time)*t.speed*.88
+      targetX+=Math.sin(t.angle)*lead
+      targetZ+=Math.cos(t.angle)*lead
+    }
     const origin={entityType:'musketeer',targetId:hit?t.id:null,targetX,targetZ,sourceId:u.id,directionX:dx/length,directionZ:dz/length,room:u.rangeRoom||false}
     this.event('shot',u,{...origin,duration,squad:u.rangeSquad,variant:u.variant,launchedAt:this.time})
     this.event('muzzle',u,{...origin,duration:3.7,launchedAt:this.time,variant:u.variant})
     this.inFlight.push({id:t.id,type:u.type,team:u.team,attackerId:u.id,surface:lane.surface,hit,covered:lane.multiplier<1,
       origin:{x:u.x,z:u.z,type:u.type,rangeRoom:u.rangeRoom,stance:occupiedStance(u)},
-      targetX,targetZ,baseDamage:u.damage,damage:Math.max(1,Math.round(u.damage*lane.multiplier)),time:this.time+duration})
+      targetX,targetZ,baseDamage:u.damage,damage:Math.max(1,Math.round(u.damage*lane.multiplier)),time})
   }
   tick(dt){
     if(dt<=0)return
@@ -1301,6 +1396,14 @@ export class CombatRange extends Game{
       }
       this.updateDefenceMove(u)
       this.updateExchangeMove(u)
+      // A throw takes precedence over both field tactics and garrison duty.
+      if(u.grenadeThrow){
+        if(this.time<u.grenadeThrow.release+GRENADE.recovery){
+          u.angle=u.grenadeThrow.angle;u.anim='idle';u.cd=Math.max(0,u.cd-dt)
+          continue
+        }
+        u.grenadeThrow=null
+      }
       this.updateRangeUnit(u,dt)
       if(u.rangeCover?.pendingReplacement&&dist(u,u.rangeCover.slot)<.31){
         this.replacements++
@@ -1313,7 +1416,7 @@ export class CombatRange extends Game{
           m.parentId=null;m.rangeSquad=m.team+':gunner'
           this.assign(m,'idle')
         }
-      }else if(!gun.abandoned&&!livingCrew(gun).length){
+      }else if(!gun.abandoned&&!livingCrew(gun).length&&!batteryCrew(pieces(this,gun)).length){
         this.assign(gun,'idle')
         gun.rangeAttack=null;gun.abandoned=true
       }
@@ -1330,7 +1433,7 @@ export class CombatRange extends Game{
     }
     this.separate()
     this.guns=this.guns.filter(alive)
-    for(const gun of this.guns)positionCrew(gun,this.time,dt)
+    for(const gun of this.guns)positionCrew(gun,this.time,dt,this)
     // Covered soldiers occupy firing slots inside the house; collision resolution must not eject them.
     for(const u of this.units)if(u.rangeRoom){u.x=u.homeX;u.z=u.homeZ}
     if(this.map.control)return

@@ -1,3 +1,4 @@
+import {cancelWood} from './field-stakes.js'
 import {bearing,centre,distance,isMelee,isShooter,offset,squads} from './range-tactics.js'
 import {rush,setFiles} from './control-tactics.js'
 
@@ -28,6 +29,7 @@ export function escortOrder(g,team,units,cmd){
   if(!ward||!c||t.retreating||a[0].retreating)return 'Отряд отступает'
   if(ward.escortBy)return 'У стрелков уже есть охрана'
   if(c.escortFor)return 'Сначала снимите охрану'
+  cancelWood(g,c,a)
   c.orders=c.claimGun=c.wingOrder=null
   c.escortFor=ward.key;ward.escortBy=c.key
   for(const u of a)g.clearOrder(u)
@@ -40,7 +42,7 @@ export function escortOrder(g,team,units,cmd){
 // closes gaps. Reversing the front swaps the wings without crossing ranks.
 function flankPosts(g,c,a,ward,mid,angle,column){
   const side=u=>(u.x-mid.x)*Math.cos(angle)-(u.z-mid.z)*Math.sin(angle)
-  const hall=ward.find(u=>u.rangeRoom)?.rangeCover?.group.cover
+  const hall=ward.find(u=>u.rangeRoom)?.rangeCover?.group.cover??(ward[0].fortId&&g.fleches.find(f=>f.id===ward[0].fortId))
   const half=hall?Math.hypot(hall.w,hall.d)/2:Math.min(12,Math.max(1,...ward.map(u=>Math.abs(side(u)))))
   const files=column?2:3
   if(!c.wingOrder||c.wingOrder.length!==a.length||Math.cos(angle-c.wingAngle)<-.2||
@@ -100,7 +102,8 @@ function moveTo(g,u,p,angle){
 
 function directEscort(g,c,leader,a,ward){
   const mid=centre(ward),first=ward[0]
-  const angle=first.squareFacing??first.rangeFacing??(first.rangeAttack?.aim?bearing(mid,first.rangeAttack.aim):first.angle)
+  const fort=leader.fortId&&g.fleches.find(f=>f.id===leader.fortId)
+  const angle=fort?.angle??first.squareFacing??first.rangeFacing??(first.rangeAttack?.aim?bearing(mid,first.rangeAttack.aim):first.angle)
   const column=leader.formation==='column'?'column':null
   if(c.formation!==column)setFiles(g,c,a,column,angle)
   const danger=threats(g,c,ward,mid),loads=new Map()

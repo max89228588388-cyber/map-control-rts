@@ -29,7 +29,7 @@ function remember(){
   }catch{/* The server can still be reached when local storage is full. */}
 }
 export function syncMessage(){
-  return !account?'Сохранения на этом устройстве':failed|| (outbox.size?'Запись на сервер…':'Профиль на сервере · Изменения сохранены')
+  return !account?'Настройки на этом устройстве':failed|| (outbox.size?'Запись на сервер…':'Профиль на сервере · Изменения сохранены')
 }
 function status(){
   for(const item of document.querySelectorAll('[data-sync]'))item.textContent=syncMessage()

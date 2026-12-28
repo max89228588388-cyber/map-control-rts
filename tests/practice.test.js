@@ -23,7 +23,7 @@ test('all companies deploy immediately on either side, including crews, riders a
     const depth=(team?1:-1)*(4.2+i%6*7.1),side=(Math.floor(i/6)-.5)*50
     const group=place(g,team,role,depth,side,{rank:4})
     const groupSize=isSupport(role)?1:companySize(role)
-    const soldiers=group[0].crew??group
+    const soldiers=group.flatMap(u=>u.crew??[u])
     assert.equal(soldiers.length,groupSize)
     for(const u of soldiers){
       assert.equal(u.team,team)
@@ -34,20 +34,20 @@ test('all companies deploy immediately on either side, including crews, riders a
     if(isSupport(role))assert.equal(group[0].support,role)
     if(role==='medic')assert.equal(group[0].staff.length,4)
     if(role==='evac')assert.equal(group[0].mode,'auto')
-    if(role==='fieldgun')assert.ok(soldiers.every(m=>m.parentId===group[0].id))
+    if(role==='fieldgun')assert.ok(group.length===3&&group.every(u=>u.crew.length===3&&u.crew.every(m=>m.parentId===u.id)))
   }
   assert.equal(g.time,0)
   assert.deepEqual(g.bots,[false,false])
   assert.deepEqual(g.points,[])
   for(const side of [0,1]){
     assert.equal(g.camps[side].queue.length,0)
-    assert.equal(g.slotsUsed(side),8)
+    assert.equal(g.slotsUsed(side),7)
     assert.equal(g.army(side,true).length,Object.keys(JOBS).length)
   }
-  assert.equal(g.units.length,242)
+  assert.equal(g.units.length,260)
   tick(g,1)
   g.restart()
-  assert.equal(g.units.length,242)
+  assert.equal(g.units.length,260)
   assert.equal(g.time,0)
   assert.ok(g.units.every(u=>u.hp===u.maxHp&&g.get(u.id)===u))
 })
@@ -128,11 +128,11 @@ test('a red limber can hitch a deployed gun and reset clears both the hitch and 
   const [gun]=place(g,1,'fieldgun',0)
   const [cart]=place(g,1,'tow',8)
   assert.equal(g.command(1,{action:'order',mode:'assist',target:gun.id,ids:[cart.id],x:gun.x,z:gun.z}),'')
-  tick(g,4)
+  tick(g,18)
   assert.equal(gun.towedBy,cart.id)
   assert.equal(cart.towing,gun.id)
   g.restart()
-  assert.equal(g.guns.length,1)
+  assert.equal(g.guns.length,3)
   assert.ok(!g.guns[0].towedBy)
   assert.ok(!g.units.find(u=>u.support==='tow').towing)
 })
@@ -144,7 +144,12 @@ test('training has a separate command surface and normal control games retain al
   assert.ok(regular.recruitError(0,'fieldgun'))
   assert.ok(regular.points.length>=12)
   assert.ok(regular.command(0,{action:'practicePick',role:'reiter'}))
-  assert.equal(regular.units.length,0)
+  for(const team of [0,1]){
+    const army=regular.units.filter(u=>u.team===team)
+    assert.deepEqual(army.filter(u=>u.support).map(u=>u.support),['supply','tow'])
+    assert.equal(army.filter(u=>u.type==='fieldgun').length,3)
+    assert.equal(army.filter(u=>u.type==='gunner').length,9)
+  }
   const g=make()
   const [blue]=place(g,0,'jaeger',-45)
   const [red]=place(g,1,'reiter',42)
@@ -157,6 +162,8 @@ test('training has a separate command surface and normal control games retain al
   for(let i=1;i<MAX_COMPANIES;i++)place(g,0,'pikeman',-43+i*4,15)
   assert.ok(g.place({role:'pikeman',...field}).error)
   assert.equal(place(g,0,'medic',0,-5).length,1)
+  assert.equal(place(g,0,'fieldgun',15,-5).length,3)
+  assert.equal(g.deployed(0),MAX_COMPANIES)
 })
 
 test('the training field stays open after camp loss and restarting restores the camp',()=>{

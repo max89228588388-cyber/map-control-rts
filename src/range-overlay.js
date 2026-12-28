@@ -1,8 +1,9 @@
 import {GRENADE,grenadePoint,grenadeStatus} from './range-grenade.js'
-import {centre,gunHalfArc,gunSight,offset,squads} from './range-tactics.js'
+import {bearing,centre,gunHalfArc,gunSight,offset,squads} from './range-tactics.js'
 import {insignia,roleOf} from './range-hud.js'
-import {livingCrew} from './range-crew.js'
-import {isCavalry} from './control-rules.js'
+import {batteryCrew,posts,dispersion,firingSite,GUN} from './battery.js'
+import {isCavalry,roundsPerMan} from './control-rules.js'
+import {cartridgeStock} from './control-supply.js'
 import {coverFacing,underCover} from './cover-geometry.js'
 
 const paths=new Map()
@@ -36,15 +37,40 @@ function slot(view,p,angle,tint,wide=false){
   c.lineWidth=2.5;c.strokeStyle=tint;c.stroke()
 }
 
-function gunSector(view,gun,pose){
-  const {game,ctx:c}=view,angle=pose.angle,key=[gun.id,Math.round(pose.x*5),Math.round(pose.z*5),Math.round(angle*160)].join('/')
+function platformPreview(view,pose,valid){
+  const c=view.ctx,tint=valid?'#92eaff':'#ff836e'
+  c.save()
+  for(const p of posts(pose,pose.angle)){
+    const screen=(side,depth)=>{
+      const q=offset(p,pose.angle,side,depth)
+      return view.project(q.x,q.z)
+    }
+    const corners=[screen(-1.35,-2.1),screen(1.35,-2.1),screen(1.35,1),screen(-1.35,1)]
+    if(corners.some(q=>q.behind))continue
+    c.beginPath()
+    for(const q of corners)c.lineTo(q.x,q.y)
+    c.closePath()
+    c.fillStyle=valid?'#133e60a6':'#762415a6';c.fill()
+    c.lineWidth=1.4;c.strokeStyle=tint;c.stroke()
+    slot(view,p,pose.angle,tint,true)
+    const a=screen(0,-.96),b=screen(0,1.27)
+    c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y)
+    c.lineWidth=3.8;c.strokeStyle='#11293e';c.stroke()
+    c.lineWidth=2;c.strokeStyle=tint;c.stroke()
+  }
+  c.restore()
+}
+
+function gunSector(view,gun,pose,preview=false){
+  const cache=preview?'previewSector':'sector'
+  const {game,ctx:c}=view,angle=pose.angle,key=[gun.id,gun.range,Math.round(pose.x*5),Math.round(pose.z*5),Math.round(angle*160)].join('/')
   if(view.lens&&view.project(pose.x,pose.z).behind)return
-  if(view.sector?.key!==key){
+  if(view[cache]?.key!==key){
     const src={...gun,x:pose.x,z:pose.z},rays=[]
     for(let i=0;i<=72;i++)rays.push(gunSight(game,src,angle+gunHalfArc*(i/36-1)))
-    view.sector={key,rays}
+    view[cache]={key,rays}
   }
-  const {rays}=view.sector
+  const {rays}=view[cache]
   const pixel=(ray,r)=>{const p=ray.point(r);return view.project(p.x,p.z)}
   const path=(ray,r)=>{const p=pixel(ray,r);if(!p.behind)c.lineTo(p.x,p.y)}
   c.save()
@@ -63,12 +89,12 @@ function gunSector(view,gun,pose){
       edge(rays[i],end.far,end.near)
       for(let j=i-1;j>=first;j--)path(rays[j],rays[j].spans[band].near)
       c.closePath()
-      c.fillStyle='#ffcf5c31';c.fill()
-      c.lineWidth=3.5;c.strokeStyle='#43270a76';c.stroke()
-      c.lineWidth=1.5;c.strokeStyle='#ffe19a';c.stroke()
+      c.fillStyle=preview?'#4abfff42':'#ffcf5c31';c.fill()
+      c.lineWidth=3.5;c.strokeStyle=preview?'#063650ad':'#43270a76';c.stroke()
+      c.lineWidth=1.5;c.strokeStyle=preview?'#81e4ff':'#ffe19a';c.stroke()
     }
   }
-  c.setLineDash([5,6]);c.lineWidth=1;c.strokeStyle='#ffecb9ad'
+  c.setLineDash([5,6]);c.lineWidth=1;c.strokeStyle=preview?'#bbebffcf':'#ffecb9ad'
   for(const r of [gun.range/3,gun.range*2/3]){
     let started=false
     c.beginPath()
@@ -97,13 +123,35 @@ function badgeRosters(view,groups,units){
   }
   return rosters
 }
+// Keep the same badge bounds and click target. Start at twelve o'clock,
+// draining clockwise one cartridge at a time even for a partial volley.
+function ammunitionRing(c,x,ratio,volleys){
+  const top=-Math.PI/2,tau=2*Math.PI,r=8.4
+  c.save()
+  c.lineCap='butt'
+  c.beginPath();c.arc(x,0,r,0,tau)
+  c.strokeStyle='#526274';c.lineWidth=2.3;c.stroke()
+  if(ratio>0){
+    c.beginPath();c.arc(x,0,r,top,top+tau*ratio)
+    c.strokeStyle=ratio<=.1?'#ff8064':ratio<=.3?'#ffbe57':'#75e7fc'
+    c.stroke()
+    // Fine marks on the inside edge give a readable five- or ten-shot scale.
+    c.beginPath()
+    for(let i=0;i<volleys;i++){
+      const a=top+i*tau/volleys,dx=Math.cos(a),dy=Math.sin(a)
+      c.moveTo(x+dx*(r-1.3),dy*(r-1.3));c.lineTo(x+dx*r,dy*r)
+    }
+    c.lineWidth=.9;c.strokeStyle='#0b1c28';c.stroke()
+  }
+  c.restore()
+}
 function marker(view,group,state,roster){
   // The renderer keeps a seven-metre margin outside the viewport. Do not
   // let that margin pull the badge off screen when only a flank is visible.
   const anchors=group.filter(m=>view.sees(m.x,m.z))
   if(!anchors.length)return
   const {ctx:c}=view,u=anchors[0],gun=u.type==='fieldgun',selected=state.ids.includes(u.id)
-  const n=u.support?(u.team?'':u.staff?4:u.support==='evac'?u.cargo:u.towing?'✓':'Ⅱ'):gun?livingCrew(u).length:roster.length,position=centre(anchors)
+  const n=u.support?(u.team?'':u.staff?4:u.support==='evac'?u.cargo:u.towing?'✓':'Ⅱ'):gun?batteryCrew(roster).length:roster.length,position=centre(anchors)
   const hovered=state.hover?.rangeSquad===u.rangeSquad
   const shield=roster.some(underCover)
   const top=u.type==='rider'?2.82:1.9
@@ -111,7 +159,7 @@ function marker(view,group,state,roster){
   if(p.behind)return
   const scale=p.scale??view.scale
   const woods=view.map.control&&roster.some(m=>view.game.inForest(m))
-  const extra=u.formation||u.rushing||u.bayonet||shield
+  const extra=u.ambush||u.formation||u.rushing||u.bayonet||shield
   const width=(extra?63:44)+(woods?18:0)
   const feet=anchors.map(m=>view.project(m.x,m.z))
   const vertical=view.cy<.3?Math.max(...feet.map(q=>q.y))-Math.min(...feet.map(q=>q.y))>22:
@@ -149,8 +197,11 @@ function marker(view,group,state,roster){
     c.beginPath();c.moveTo(-6,-17);c.lineTo(6,-17);c.lineTo(0,-11);c.closePath()
     c.strokeStyle='#362510';c.lineWidth=1.5;c.stroke();c.fillStyle='#ffda84';c.fill()
   }
-  c.strokeStyle='#fff0c8'
-  symbol(c,roleOf(u),-width/2+12,0,16)
+  const ammo=u.team===(view.game.playerTeam??0)&&u.rounds!=null?cartridgeStock(roster):null
+  const iconX=-width/2+12
+  if(ammo?.capacity)ammunitionRing(c,iconX,ammo.cartridges/ammo.capacity,roundsPerMan(u))
+  c.strokeStyle=ammo?.cartridges===0?'#ff8064':'#fff0c8'
+  symbol(c,roleOf(u),iconX,0,ammo?.capacity?12.5:16)
   c.textAlign='center';c.font='bold 13px system-ui';c.fillStyle='#fff8e9';c.fillText(n,-width/2+32,5)
   if(woods){
     c.save()
@@ -164,11 +215,12 @@ function marker(view,group,state,roster){
   if(extra){
     c.save();if(woods)c.translate(9,0)
     c.strokeStyle=u.formation||u.bayonet?'#ffbc7c':'#9ce696'
-    if(u.rushing||u.formation||u.bayonet)symbol(c,u.rushing?'rush':u.formation||'bayonet',20,0,16)
+    if(u.ambush)symbol(c,'ambush',20,0,17)
+    else if(u.rushing||u.formation||u.bayonet)symbol(c,u.rushing?'rush':u.formation||'bayonet',20,0,16)
     else{c.beginPath();c.moveTo(14,-6);c.lineTo(26,-6);c.lineTo(25,2);c.lineTo(20,7);c.lineTo(15,2);c.closePath();c.fillStyle=c.strokeStyle;c.fill()}
     c.restore()
   }
-  const people=gun&&view.map.control?livingCrew(u):roster
+  const people=gun?batteryCrew(roster):roster
   const hp=people.reduce((s,m)=>s+m.hp,0)/people.reduce((s,m)=>s+m.maxHp,0)
   if(u.rank||u.retreating){
     c.font='bold 12px system-ui';c.lineWidth=3;c.strokeStyle='#1c1811';c.fillStyle='#ffdb7a'
@@ -183,9 +235,49 @@ export function tacticalOverlay(view,state,units){
   const {game,ctx:c}=view,drag=state.drag,plan=drag?.plan,layout=plan?.layout??state.coverPreview
   const selected=game.selected(state.ids)
   const gun=selected.find(u=>u.crew&&!u.abandoned)
-  if(gun&&state.mode!=='grenade'){
+  if(gun&&!gun.towedBy&&state.mode!=='grenade'){
     const ghost=plan?.points.find(p=>p.id===gun.id)
-    gunSector(view,gun,ghost??{x:gun.x,z:gun.z,angle:gun.rangeFacing??gun.angle})
+    gunSector(view,gun,{x:gun.x,z:gun.z,angle:gun.rangeFacing??gun.angle})
+    const dest=state.mode==='face'&&state.cursor
+    if(dest&&!dest.sky&&Number.isFinite(dest.x+dest.z)){
+      const angle=bearing(centre(selected.filter(u=>u.batteryId===gun.batteryId)),dest)
+      gunSector(view,gun,{x:gun.x,z:gun.z,angle},true)
+    }else if(ghost&&Number.isFinite(ghost.angle))gunSector(view,gun,ghost,true)
+  }
+  if(gun&&!gun.towedBy&&gun.battery){
+    const dest=state.mode==='attack'||state.mode==='face'?state.cursor:gun.battery.point
+    if(dest&&!dest.sky&&Number.isFinite(dest.x+dest.z)){
+      const a=bearing(gun,dest),{across,along}=dispersion(gun,dest)
+      const visible=Math.hypot(dest.x-gun.x,dest.z-gun.z)<=gun.range
+      c.save();c.lineWidth=1.4;c.setLineDash([5,4])
+      c.strokeStyle=state.mode==='face'?'#84eaff':visible?'#ffda87':'#ff8260'
+      const q=view.project(gun.x,gun.z),v=view.project(dest.x,dest.z)
+      if(!q.behind&&!v.behind){
+        c.beginPath();c.moveTo(q.x,q.y);c.lineTo(v.x,v.y);c.stroke()
+        if(state.mode!=='face'){
+          c.setLineDash([]);c.beginPath()
+          for(let i=0;i<=48;i++){
+            const r=Math.PI*i/24,p=offset(dest,a,Math.sin(r)*across,Math.cos(r)*along)
+            const w=view.project(p.x,p.z)
+            if(!w.behind)c.lineTo(w.x,w.y)
+          }
+          c.closePath();c.fillStyle='#ecb94823';c.fill();c.stroke()
+        }
+      }
+      c.restore()
+    }
+  }
+  const cart=selected.find(u=>u.support==='tow')??(gun?.towedBy&&game.get(gun.towedBy))
+  if(cart&&(state.mode==='pad'||state.mode==='unlimber')){
+    const q=drag?.anchor??state.cursor
+    if(q&&!q.sky&&Number.isFinite(q.x+q.z)){
+      const site=firingSite(game,cart,q,drag?.angle,state.mode==='pad')
+      const pose=site??{...q,angle:drag?.angle??bearing(q,game.camps[1-cart.team])}
+      const piece=game.get(cart.towing??cart.jobId)
+      if(site)gunSector(view,piece??{type:'fieldgun',range:GUN.range},pose,true)
+      platformPreview(view,pose,!!site)
+      if(site)arrow(view,pose,4)
+    }
   }
   view.rangeBadges=[]
   const groups=squads(units.filter(u=>!u.parentId&&!u.abandoned&&u.hp>0))
@@ -213,7 +305,7 @@ export function tacticalOverlay(view,state,units){
   if(placement?.points?.length){
     const {spec,points,error}=placement
     const tint=error?'#ff654b':spec.team?'#ff9984':'#8bdfff'
-    const wide=points.length===1||isCavalry(spec.role)
+    const wide=points.length===1||isCavalry(spec.role)||spec.role==='fieldgun'
     const mid=centre(points)
     for(const p of points)slot(view,p,p.angle,!error&&p.guard?'#ffb462':tint,wide)
     if(spec.role!=='balloon')arrow(view,{...mid,angle:spec.angle},Math.min(3.5,65/view.scale))
@@ -280,9 +372,10 @@ export function grenadeOverlay(view,state){
     if(aim)zone(view,aim.origin,GRENADE.range,'#ffe292','#ffdb6a21',true)
     if(state.grenadeAim){
       const target=state.cursor,p=view.project(target.x,target.z)
-      const risk=aim.valid&&g.units.some(u=>u.team===(g.playerTeam??0)&&u.hp>0&&Math.hypot(u.x-target.x,u.z-target.z)<GRENADE.radius)
+      const risk=aim.valid&&g.units.some(u=>u.team===(g.playerTeam??0)&&u.hp>0&&aim.points.some(q=>Math.hypot(u.x-q.x,u.z-q.z)<GRENADE.radius))
       const tint=!aim.valid?'#ff9a89':risk?'#ff9069':'#ffdc89'
-      zone(view,target,GRENADE.radius,tint,risk||!aim.valid?'#e12b1540':'#ff7d294a')
+      for(const q of aim.points.length?aim.points:[target])
+        zone(view,q,GRENADE.radius,tint,risk||!aim.valid?'#e12b1540':'#ff7d294a')
       c.save();c.lineWidth=2;c.strokeStyle=tint
       c.beginPath();c.arc(p.x,p.y,7,0,2*Math.PI);c.stroke()
       for(let i=0;i<4;i++){

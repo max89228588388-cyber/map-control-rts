@@ -23,7 +23,11 @@ export function applyFrame(g,packet,seat){
   const swap=arr=>seat?[arr[1],arr[0]]:arr
   const remap=e=>{e.team=team(e.team);return e}
   g.time=packet.time
-  g.points=packet.points.map(p=>({...p,owner:team(p.owner),claim:team(p.claim)}))
+  g.gunPads=(packet.gunPads??[]).map(remap)
+  g.points=packet.points.map(p=>({...p,owner:team(p.owner),claim:team(p.claim),
+    ...p.homeTeam!=null?{homeTeam:team(p.homeTeam)}:{}}))
+  if(packet.scores)g.scores=swap(packet.scores)
+  g.victoryReason=packet.victoryReason
   g.stock[0]=packet.stock
   g.balloons=[null,null]
   for(const b of packet.balloons)g.balloons[team(b.team)]=remap(b)
@@ -34,15 +38,24 @@ export function applyFrame(g,packet,seat){
   Object.assign(g.hospitals[0],packet.hospital)
   g.hospitals[0].lost.forEach(remap)
   g.wounded=(packet.wounded??[]).map(remap)
-  const intact=forts=>forts.filter(b=>b.hp>0).map(b=>b.id).join(',')
+  const intact=forts=>forts.filter(b=>b.hp>0).map(b=>b.id+'/'+b.angle).join(',')
   const forts=(packet.redoubts??[]).map(b=>({...remap(b),guards:b.guards.map(remap)}))
-  const rebuild=g.buildings.length!==g.camps.filter(b=>b.hp>0).length||intact(g.redoubts)!==intact(forts)
+  const walls=arr=>arr.filter(f=>f.progress===1).flatMap(f=>f.parts.filter(p=>p.hp))
+  const works=(packet.fleches??[]).map(f=>({...remap(f),parts:f.parts.map(remap)}))
+  const stakes=(packet.stakes??[]).map(remap)
+  const rebuild=g.buildings.length!==g.camps.filter(b=>b.hp>0).length||intact(g.redoubts)!==intact(forts)||
+    intact(walls(g.fleches))!==intact(walls(works))||intact(g.stakes)!==intact(stakes)
+  g.stakes=stakes
+  g.fleches=works
   g.redoubts=forts
   g.buildings=g.camps.filter(b=>b.hp>0)
   if(rebuild)g.rebuildNavigation()
   g.coverGroups=[]
   const unpack=u=>{
     remap(u)
+    // Orders and enemy target IDs stay on the server. Use its last
+    // confirmed close contact for the local bayonet button.
+    if(u.team===0&&u.type==='musketeer')u.meleeLocked=u.rangeDaggerTarget!=null
     if(u.cover){
       const cover=g.map.shelters.find(b=>b.id===u.cover)
       const slot={x:u.goalX,z:u.goalZ,row:u.row,id:u.id,protectedSlot:u.protectedSlot}
@@ -53,7 +66,7 @@ export function applyFrame(g,packet,seat){
     return u
   }
   g.units=packet.units.map(unpack)
-  g.byId=new Map([...g.nodes,...g.buildings,...forts.filter(b=>b.hp),...g.units,...g.wounded,...g.balloons.filter(Boolean)].map(u=>[u.id,u]))
+  g.byId=new Map([...g.nodes,...g.buildings,...forts.filter(b=>b.hp),...walls(works),...stakes,...g.units,...g.wounded,...g.balloons.filter(Boolean)].map(u=>[u.id,u]))
   g.guns=g.units.filter(u=>u.type==='fieldgun')
   for(const gun of g.guns)gun.crew=gun.crew.map(id=>g.get(id)??{hp:0,maxHp:70})
   g.rangeBodies=packet.bodies.map(remap)

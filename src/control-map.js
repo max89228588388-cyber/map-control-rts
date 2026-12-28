@@ -20,6 +20,9 @@ const flags=pairs([
   [48,296,'firearms'],[122,365,'blades'],[132,278,'ammo'],
   [61,181,'armor'],[58,68,'firearms'],[160,51,'ammo'],[197,139,'guns']
 ]).concat(pairs([[207,250,'horses']]))
+// The new standards stand in existing clearings. Keep the seeded forest
+// and all paths unchanged, including on the training map.
+const objectives=pairs([[151,200,'victory']])
 const lanes=[
   [[28,378],[47,350],[49,331],[48,296],[37,273],[33,245],[43,217],[61,181],[73,154],[61,121],[50,96],[58,68]],
   [[28,378],[64,365],[89,367],[122,365],[155,358],[184,363],[232,357],[261,368],[289,359],[320,359]],
@@ -34,17 +37,15 @@ const lanes=[
 const roads=[...lanes,...lanes.map(path=>path.map(mirror))]
 const types={
   rocks:['Валуны',1.9,.4,1.24,'kneel'],trees:['Молодые деревья',1.5,.74,3.3,'kneel'],
-  fence:['Изгородь',.65,.65,1.04,'stand'],bank:['Земляной вал',2.6,.45,1.4,'stand']
+  fence:['Изгородь',.65,.65,1.04,'stand']
 }
 function covers(){
   return pairs([
-    [57,286,'fence',-12,26],[114,355,'rocks',11,14],[148,287,'bank',0,28],
-    [75,185,'trees',8,19],[69,81,'rocks',-7,24],[51,59,'fence',12,12],
-    [144,44,'bank',-4,25],[184,142,'trees',6,13],[206,127,'fence',-10,25],
-    [206,235,'rocks',32,16],[104,229,'trees',-11,25],[101,83,'fence',30,22],
-    [232,184,'bank',0,26],[31,103,'trees',-37,9],[83,315,'fence',-6,25],
-    [88,93,'fence',9,27],[171,298,'rocks',-10,10],[130,193,'bank',12,24],
-    [28,237,'rocks',-7,11],[233,293,'fence',-12,19],[170,378,'trees',42,27],
+    [57,286,'fence',-12,26],[114,355,'rocks',11,14],
+    [75,185,'trees',8,19],[69,81,'rocks',-7,24],
+    [206,127,'fence',-10,25],[206,235,'rocks',32,16],
+    [104,229,'trees',-11,25],[31,103,'trees',-37,9],
+    [83,315,'fence',-6,25],[233,293,'fence',-12,19],
     [203,336,'fence',7,26]
   ]).map(([x,z,type,turn,d],i)=>{
     const [name,w,protection,height,stance]=types[type]
@@ -60,10 +61,8 @@ const plans={
 }
 function village(){
   const plots=[
-    [71,338,'farm',8],[100,320,'barn',-17],[113,299,'mill',33],
-    [85,133,'lodge',-7],[101,113,'barn',29],[67,95,'mill',15],
-    [183,120,'farm',-25],[199,268,'barn',-41],[217,267,'farm',11],
-    [170,342,'lodge',8],[191,351,'farm',-5],[127,56,'farm',19]
+    [71,338,'farm',8],[199,268,'barn',-41],[113,299,'mill',33],
+    [85,133,'lodge',-7],[170,342,'lodge',8],[127,56,'farm',19]
   ]
   return pairs(plots).map(([x,z,style,angle],i)=>{
     const [name,w,d,height,protection]=plans[style]
@@ -123,6 +122,19 @@ const groves=[
   [262,226,11,8,10,3],[203,202,12,15,19,-28],[248,114,29,13,31,-23],
   [260,95,32,12,31,-23],[176,29,9,6,7,-6],[96,37,9,20,17,25]
 ]
+// Keep the cleared strips and yards open. Replanting these spots would
+// also shift later groves in the seeded forest and block existing routes.
+// These rectangles only exclude tree seeds, never movement or construction.
+const clearings=pairs([
+  [148,287,10.6,36,0],[51,59,8.65,34,12],[144,44,10.6,34,-4],
+  [184,142,9.5,34,6],[101,83,8.65,34,30],[232,184,10.6,34,0],
+  [88,93,8.65,35,9],[171,298,9.9,34,-10],[130,193,10.6,34,12],
+  [28,237,9.9,34,-7],[170,378,9.5,35,42]
+]).map(([x,z,w,d,a])=>oriented(x,z,w,d,axis+radians(a)))
+const meadows=pairs([
+  [100,320,18.4,23.2,-17],[101,113,18.4,23.2,29],[67,95,17.6,17.6,15],
+  [183,120,17.6,21.8,-25],[217,267,17.6,21.8,11],[191,351,17.6,21.8,-5]
+]).map(([x,z,w,d,a])=>oriented(x,z,w,d,radians(a)))
 function woods(cover,houses){
   const random=rng(713),trees=[],stands=[]
   const edges=roads.flatMap(path=>path.slice(1).map(([x,z],i)=>{
@@ -136,7 +148,8 @@ function woods(cover,houses){
       const a=random()*Math.PI*2,r=Math.sqrt(random())*(.88+.22*Math.sin(a*3+cx))
       const u=rx*r*Math.cos(a),v=rz*r*Math.sin(a),x=cx+u*c-v*s,z=cz+u*s+v*c
       if(Math.min(x,z,width-x,height-z)<3||Math.hypot(x-home.x,z-home.z)<23)continue
-      if(cover.some(b=>inBox(x,z,{...b,d:Math.max(26,b.d)},4))||
+      if(clearings.some(b=>inBox(x,z,b))||meadows.some(b=>inBox(x,z,b))||
+        cover.some(b=>inBox(x,z,{...b,d:Math.max(26,b.d)},4))||
         houses.some(b=>inBox(x,z,b,5))||fields.some(f=>inBox(x,z,f,.8))||
         flags.some(([a,b])=>(x-a)**2+(z-b)**2<12**2))continue
       if(edges.some(({a,b,dx,dz,l})=>{
@@ -205,7 +218,8 @@ export function controlMap(){
   const {nodes,groves}=woods(cover,houses),inForest=canopy(nodes)
   return {version:3,mission:0,scenario:'control',range:true,control:true,battle:true,relief:true,
     width,height,home:{...home},foe:{...foe},ground,groundY:ground,cover,houses,shelters,fields,bridges:[],units:[],nodes,inForest,groves,
-    points:flags.map(([x,z,resource],i)=>({id:i+1,x,z,resource,owner:null,claim:null,progress:0,contested:false})),
+    points:flags.concat(objectives).map(([x,z,resource],i)=>({id:i+1,x,z,resource,owner:null,claim:null,progress:0,contested:false,
+      ...resource==='victory'?{homeTeam:x<width/2?0:1}:{}})),
     region:{span:56,yaw:0,water:[0x0d373b,0x4c8387],pine:.58},
     river:()=>800,halfWidth:()=>0,bank:()=>300,crossing:()=>undefined,roads,
     blocked:obstacles(shelters),

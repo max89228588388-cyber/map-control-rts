@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {ControlGame} from '../src/control.js'
+import {meleeDamage} from '../src/range-melee.js'
 import {controlBot} from '../src/control-bot.js'
 import {positionCrew} from '../src/range-crew.js'
 import {applyFrame} from '../src/duel-client.js'
@@ -30,6 +31,7 @@ test('forest speed applies to the actual march and preserves each unit’s uphil
   const g=make()
   for(const [role,factor] of [['musketeer',.85],['grenadier',.85],['pikeman',.85],['jaeger',1],['fieldgun',.5]]){
     const [u]=g.muster(0,role)
+    if(u.crew){u.towedBy=g.muster(0,'tow')[0].id;u.marchSpeed=2.25}
     function speed(x){
       place(g,u,x)
       const slope=g.map.travelFactor(x,u.z,1,0)
@@ -44,12 +46,13 @@ test('forest speed applies to the actual march and preserves each unit’s uphil
 })
 test('shooting out of the forest preserves musket, rifle, grenadier and gun range',()=>{
   const g=make(),t=man(g,1,147)
-  for(const [role,range] of [['musketeer',22],['jaeger',28],['grenadier',20],['fieldgun',43]]){
+  for(const [role,range] of [['musketeer',22],['jaeger',28],['grenadier',20],['fieldgun',64]]){
     const u=place(g,g.muster(0,role)[0],127)
     place(g,t,127+range-.45)
     assert.ok(g.inForest(u)&&!g.inForest(t))
     const height=g.map.groundY(u.x,u.z)-g.map.groundY(t.x,t.z)
     assert.equal(g.combatReach(u,t),range+height*1.05)
+    if(role==='fieldgun')man(g,0,t.x-4,'pikeman') // the battery needs a spotter at 64 m
     assert.ok(g.canHit(u,t),role)
     const before=g.shots[0]
     g.strike(u,t)
@@ -60,17 +63,17 @@ test('only bullets get the 20 percent reduction, using the actual victim at impa
   const g=make(),shooter=man(g,0,147,'jaeger'),victim=man(g,1,127)
   g.strike(shooter,victim)
   g.resolveBullet(g.inFlight.pop())
-  assert.equal(victim.maxHp-victim.hp,20)
+  assert.equal(victim.maxHp-victim.hp,Math.round(shooter.damage*.8))
   const hp=victim.hp
   g.explodeRound({team:0,type:'grenade',damage:10,targetX:victim.x,targetZ:victim.z})
   assert.equal(hp-victim.hp,10)
   const pike=man(g,0,128,'pikeman')
   g.strike(pike,victim)
-  assert.equal(hp-victim.hp,10+pike.damage)
+  assert.equal(hp-victim.hp,10+meleeDamage(pike,victim))
   const open=man(g,1,152)
   g.strike(shooter,open)
   g.resolveBullet(g.inFlight.pop())
-  assert.equal(open.maxHp-open.hp,25)
+  assert.equal(open.maxHp-open.hp,shooter.damage)
 })
 test('spotting is shared, independent of reach, and losing sight cancels an aimed shot without spending powder',()=>{
   const g=make(),rifle=place(g,g.muster(0,'fieldgun')[0],161),enemy=man(g,1,127)

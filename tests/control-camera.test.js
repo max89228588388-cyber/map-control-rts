@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {View} from '../src/view.js'
 import {controlMap} from '../src/control-map.js'
+import {ControlGame} from '../src/control.js'
+import {CAMP_LABEL_HEIGHT} from '../src/control-view.js'
 import {frontYaw,startControlCamera,toggleFront} from '../src/control-camera.js'
 import {setTilt,tiltDegrees,viewFootprint} from '../src/control-lens.js'
 
@@ -28,7 +30,7 @@ test('the opening view frames the same approach roads from either camp at 25 deg
       const q=v.project(p.x,p.z,map.groundY(p.x,p.z)+h)
       assert.ok(Math.hypot(q.x-x,q.y-16-y)<3)
     }
-    label(home,9.4,772,588)
+    label(home,CAMP_LABEL_HEIGHT,771,656)
     label(map.points[seat*7],5.3,393,352)
     label(map.points[seat*7+1],5.3,1100,314)
     label(map.points[seat*7+2],5.3,689,179)
@@ -36,7 +38,23 @@ test('the opening view frames the same approach roads from either camp at 25 deg
     assert.equal(v.yaw,0)
     assert.equal(toggleFront(v,seat),true)
     assert.equal(v.tilt,25)
-    label(home,9.4,772,588)
+    label(home,CAMP_LABEL_HEIGHT,771,656)
+  }
+})
+
+test('the HQ banner leaves all three guns and the crew clear from either opening angle',()=>{
+  const g=new ControlGame({bots:[false,false]})
+  for(const [w,h] of [[1280,720],[1460,900],[1920,1080]]){
+    globalThis.innerWidth=w;globalThis.innerHeight=h
+    const v=new View(g.map)
+    for(const side of [0,1]){
+      startControlCamera(v,side)
+      const y=(p,height)=>v.project(p.x,p.z,g.map.groundY(p.x,p.z)+height).y
+      const top=y(g.camps[side],CAMP_LABEL_HEIGHT)-16-12
+      for(const gun of g.guns.filter(u=>u.team===side)){
+        for(const u of [gun,...gun.crew])assert.ok(y(u,0)+4<top)
+      }
+    }
   }
 })
 

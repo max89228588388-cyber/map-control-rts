@@ -11,7 +11,7 @@ import {distance,centre} from '../src/range-tactics.js'
 import {livingCrew,positionCrew} from '../src/range-crew.js'
 import {applyFrame} from '../src/duel-client.js'
 import {frame} from '../tools/duel-rooms.mjs'
-const make=()=>new ControlGame({bots:[false,false],random:rng(135)})
+const make=()=>new ControlGame({startingSupply:false,bots:[false,false],random:rng(135)})
 const run=(g,seconds,hz=30)=>{
   for(let i=0;i<Math.round(seconds*hz)&&!g.rangeResult;i++)g.tick(1/hz)
 }
@@ -25,9 +25,16 @@ function place(g,group,x,z){
 const keys=group=>group.map(u=>u.id)
 test('control map is symmetric with neutral depots, connected paths, hills, cover and mirrored camps',()=>{
   const g=make(),m=g.map
-  assert.ok(m.width*m.height>2*320*280&&m.cover.length>=28&&m.nodes.length>=400)
+  assert.ok(m.width*m.height>2*320*280&&m.nodes.length>=400)
+  assert.equal(m.cover.length,22)
+  assert.equal(m.houses.length,12)
+  assert.equal(m.shelters.length,34)
+  assert.ok(!m.cover.some(c=>c.id.startsWith('bank')))
+  for(const [x,z] of [[148,287],[144,44],[232,184],[130,193]]){
+    assert.ok(g.nav.free(x,z)&&g.nav.free(m.width-x,m.height-z))
+  }
   assert.ok(g.points.length>=16&&g.points.every(p=>p.owner===null))
-  assert.deepEqual(new Set(g.points.map(p=>p.resource)),new Set(Object.keys(RESOURCES).filter(k=>k!=='men')))
+  assert.deepEqual(new Set(g.points.filter(p=>p.resource!=='victory').map(p=>p.resource)),new Set(Object.keys(RESOURCES).filter(k=>k!=='men')))
   assert.equal(g.units.length,0)
   for(const p of g.points){
     assert.ok(g.points.every(q=>p===q||distance(p,q)>75))
@@ -99,12 +106,12 @@ test('one rank uses either side of a wall, with no protection beyond its ends',(
       }
     }
   }
-  const bank=m.cover.find(c=>c.id.startsWith('bank'))
-  const goal=coverPoint(bank,-1)
+  const fence=m.cover.find(c=>c.id.startsWith('fence'))
+  const goal=coverPoint(fence,-1)
   g.orderSquads(keys(foot),goal.x,goal.z)
   for(const u of foot){
-    assert.equal(u.rangeCover.group.cover,bank)
-    assert.ok(Math.abs(Math.sin(u.rangeFacing)-bank.nx)<1e-7&&Math.abs(Math.cos(u.rangeFacing)-bank.nz)<1e-7)
+    assert.equal(u.rangeCover.group.cover,fence)
+    assert.ok(Math.abs(Math.sin(u.rangeFacing)-fence.nx)<1e-7&&Math.abs(Math.cos(u.rangeFacing)-fence.nz)<1e-7)
   }
 })
 test('the capture circle includes the ten metre boundary and excludes units just outside',()=>{
@@ -142,13 +149,14 @@ test('capture is timed, disputed, retained after leaving, then neutralised befor
   assert.equal(p.owner,1)
 })
 test('manpower ignores flags and falls with standing companies, equipment and per-soldier prices match each arm',()=>{
-  assert.ok(flow(5,[],0).men>flow(7,[],0).men)
-  assert.ok(flow(10,[],0).men>0)
+  assert.equal(flow(5,[],0).men,81)
+  assert.equal(flow(7,[],0).men,63)
+  assert.equal(flow(10,[],0).men,40)
   const g=make()
   g.points.forEach(p=>p.owner=0)
   assert.equal(g.rates(0).men,g.rates(1).men)
   for(const [key,{cost}] of Object.entries(RECRUITS)){
-    const n=key==='fieldgun'?3:COMPANY_SIZE
+    const n=key==='fieldgun'?9:COMPANY_SIZE
     assert.ok(replacement(key).men<cost.men/n)
     if(key==='pikeman')assert.ok(replacement(key).armor&&replacement(key).blades)
     else if(key!=='fieldgun')assert.ok(replacement(key).firearms)
@@ -177,7 +185,7 @@ test('same-type companies leave the camp separately and receive independent orde
   run(g,9)
   assert.equal(g.units.length,0)
   run(g,1)
-  assert.ok(g.units.every(u=>distance(u,g.camps[u.team])<8&&u.look==='next'&&u.task==='move'))
+  assert.ok(g.units.every(u=>distance(u,g.camps[u.team])<12&&u.formation==='column'&&u.look==='next'&&u.task==='move'))
   run(g,10)
   for(const team of [0,1]){
     const [a,b]=g.army(team),p=g.points[team?7:0]
@@ -194,6 +202,20 @@ test('same-type companies leave the camp separately and receive independent orde
     assert.equal(p.owner,team);assert.ok(distance(centre(a),p)<CAPTURE_RADIUS)
     assert.ok(distance(centre(b),g.camps[team])<CAMP_RADIUS)
   }
+})
+test('a visible round uses the actual lead and does not follow a turning target',()=>{
+  const g=make(),a=g.muster(0,'musketeer'),b=g.muster(1,'grenadier')
+  place(g,a,38,92);place(g,b,55,92)
+  g.random=()=>0
+  const t=b[0]
+  Object.assign(t,{anim:'walk',speed:4,angle:0})
+  g.strike(a[0],t)
+  const shot=g.events.find(e=>e.type==='shot'),flight=g.inFlight[0]
+  assert.equal(shot.targetZ,t.z+shot.duration*t.speed*.88)
+  t.z+=3;t.angle=Math.PI
+  assert.equal(shot.targetZ,flight.targetZ)
+  assert.equal(shot.targetX,flight.targetX)
+  assert.equal(shot.launchedAt+shot.duration,flight.time)
 })
 test('an aborted or dry volley does not overspend and bayonets still work without powder',()=>{
   const g=make(),a=g.muster(0,'musketeer'),b=g.muster(1,'grenadier'),s=g.stock[0]
@@ -214,17 +236,46 @@ test('an aborted or dry volley does not overspend and bayonets still work withou
   assert.equal(g.command(1,{action:'grenade',ids:keys(b),x:38,z:92}),'')
   assert.equal(g.stock[1].ammo,0)
 })
-test('reduced supplies use the same upkeep, count only uncontested points and split ticks at unlocks',()=>{
+test('mixed army upkeep is identical for player and bot and never leaves less than 40 per minute',()=>{
+  const g=new ControlGame({bots:[false,true],random:rng(71)})
+  // Let the economy run without the bot placing additional orders.
+  g.nextBot=Infinity
+  for(const team of [0,1]){
+    assert.equal(g.rates(team).men,119)
+    assert.equal(g.recruit(team,'musketeer'),'')
+    assert.equal(g.rates(team).men,119)
+    g.cancelRecruit(team)
+    for(const role of ['musketeer','pikeman','jaeger','grenadier','hussar','reiter','cuirassier'])g.muster(team,role)
+    assert.equal(g.rates(team).men,56)
+    g.muster(team,'fieldgun')
+    assert.equal(g.rates(team).men,53)
+    for(const role of ['medic','evac'])g.muster(team,role)
+    assert.equal(g.rates(team).men,49)
+  }
+  g.muster(1,'pikeman')
+  g.muster(1,'supply')
+  assert.equal(g.rates(1).men,40)
+  const start=g.stock.map(s=>s.men)
+  run(g,6,10)
+  for(const team of [0,1]){
+    const rate=team===0?49:40
+    assert.ok(Math.abs(g.stock[team].men-start[team]-rate/10)<1e-6)
+    const client=make()
+    applyFrame(client,JSON.parse(JSON.stringify({...frame(g,team),events:[]})),team)
+    assert.equal(client.rates(0).men,rate)
+  }
+})
+test('supplies count only uncontested points and split ticks at unlocks',()=>{
   const points=Object.keys(RESOURCES).filter(k=>k!=='men').map(resource=>({resource,owner:1}))
   points.push({resource:'blades',owner:1,contested:true})
-  assert.deepEqual(flow(5,points,0,0),{men:142,firearms:7,blades:4,armor:4,ammo:36,guns:10,horses:1})
-  assert.deepEqual(flow(7,points,1,600),{men:98,firearms:12,blades:9,armor:8,ammo:64,guns:8.5,horses:1.1})
-  assert.equal(flow(0,points,1,301,2).horses,1.3)
-  assert.equal(flow(0,points,0,601,2).guns,8)
+  assert.deepEqual(flow(5,points,0,0),{men:81,firearms:3.5,blades:2,armor:2,ammo:18,guns:5,horses:.5})
+  assert.deepEqual(flow(7,points,1,600),{men:63,firearms:6,blades:4.5,armor:4,ammo:32,guns:4.25,horses:.55})
+  assert.equal(flow(0,points,1,301,2).horses,.65)
+  assert.equal(flow(0,points,0,601,2).guns,4)
   const g=make()
   run(g,1200,5)
   for(const stock of g.stock){
-    for(const [k,n] of Object.entries({men:5640,firearms:182,blades:101,armor:101,ammo:AMMO_CAP,guns:160,horses:19}))
+    for(const [k,n] of Object.entries({men:3120,firearms:112,blades:61,armor:61,ammo:AMMO_CAP,guns:80,horses:12}))
       assert.ok(Math.abs(stock[k]-n)<1e-6,k)
   }
 })
@@ -232,36 +283,43 @@ test('artillery is gated until ten minutes, even with both foundries, and rounds
   const g=make()
   g.points.filter(p=>p.resource==='guns').forEach(p=>p.owner=1)
   run(g,599,5)
-  assert.ok(g.stock[0].guns<100&&g.stock[1].guns>100)
-  assert.ok(g.recruit(1,'fieldgun'))
+  assert.ok(g.stock[0].guns<50&&g.stock[1].guns<75)
+  g.stock[1].guns=100
+  assert.match(g.recruit(1,'fieldgun'),/10:00/)
   run(g,1,5)
+  assert.ok(Math.abs(g.stock[0].guns-50)<1e-6)
+  assert.match(g.recruit(0,'fieldgun'),/Пушки/)
+  run(g,1000,5)
   assert.ok(Math.abs(g.stock[0].guns-100)<1e-6);assert.equal(g.stock[0].ammo,AMMO_CAP)
   assert.equal(g.recruit(0,'fieldgun'),'')
   const gun=g.guns[0]
   assert.equal(livingCrew(gun).length,3)
   const before=g.stock[0].ammo
-  g.fireGun(gun,{x:52,z:220})
+  g.fireGun(gun,{x:52,z:352})
   assert.equal(g.stock[0].ammo,before-shotCost(gun))
-  g.stock[0].ammo=0;g.fireGun(gun,{x:52,z:220});assert.equal(g.inFlight.length,1)
+  g.stock[0].ammo=0;g.fireGun(gun,{x:52,z:352});assert.equal(g.inFlight.length,1)
 })
-test('a gun stays after its crew dies, three infantrymen can take it and the other side can retake it',()=>{
-  const g=make(),[gun]=g.muster(1,'fieldgun')
-  place(g,[gun],40,92)
+test('the three guns stay after their crew dies and either side can reman them',()=>{
+  const g=make(),guns=g.muster(1,'fieldgun'),gun=guns[0]
+  place(g,guns,40,92)
   for(const team of [0,1]){
     const group=g.muster(team,team?'jaeger':'pikeman')
     place(g,group,32,92)
     g.hit(gun,group[0],9999)
-    for(const u of gun.crew)g.hit(u,group[0],9999)
+    for(const u of guns.flatMap(m=>m.crew))g.hit(u,group[0],9999)
     run(g,.4)
     assert.equal(gun.abandoned,true)
-    assert.equal(g.guns.length,1)
+    assert.equal(g.rates(1-team).men,126)
+    assert.equal(g.rates(team).men,117)
+    assert.equal(g.guns.length,3)
     assert.ok(g.get(gun.id))
     assert.equal(g.command(team,{action:'order',ids:keys(group),x:40,z:92,target:gun.id}),'')
     run(g,5)
     assert.equal(gun.abandoned,false)
     assert.equal(gun.team,team)
+    assert.equal(g.rates(team).men,114)
     assert.equal(livingCrew(gun).length,3)
-    assert.equal(g.army(team).find(q=>q[0].rangeSquad===group[0].rangeSquad).length,COMPANY_SIZE-3)
+    assert.equal(g.army(team).find(q=>q[0].rangeSquad===group[0].rangeSquad).length,COMPANY_SIZE-9)
     for(const m of gun.crew)assert.equal(m.parentId,gun.id)
     for(const u of group)if(g.get(u.id))g.hit(u,gun,999)
   }
@@ -272,7 +330,7 @@ test('only actual enemy HP lost counts towards the five promotions and their com
   g.hit(g.camps[1],shot,500)
   g.hit(a[1],shot,15)
   assert.equal(c.xp,0)
-  assert.deepEqual(RANKS,[0,450,950,1500,2100,2800])
+  assert.deepEqual(RANKS,[0,900,1900,3000,4200,5600])
   let enemies=[]
   function inflict(points){
     while(points>0){
@@ -291,12 +349,13 @@ test('only actual enemy HP lost counts towards the five promotions and their com
     assert.equal(c.rank,rank)
     assert.ok(a.every(u=>u.rank===rank&&u.accuracy===.72+rank*.02))
   }
-  const [target]=g.muster(1,'pikeman')
+  const defenders=g.muster(1,'pikeman'),[target]=defenders
+  g.form(a,null,false);g.form(defenders,null,false)
   g.hit(target,a[0],40)
   assert.equal(target.maxHp-target.hp,50)
   g.hit(a[0],target,40)
   assert.equal(a[0].maxHp-a[0].hp,34)
-  assert.equal(c.xp,2800)
+  assert.equal(c.xp,5600)
   assert.equal(c.rank,5)
   assert.equal(g.events.filter(e=>e.type==='dispatch'&&e.text.includes('ветеранство')).length,5)
 })
@@ -305,11 +364,11 @@ test('retreat locks out orders, heals casualties and pays for replacements witho
   place(g,a,55,180);place(g,b,210,160)
   for(const u of b.slice(0,3))g.hit(u,a[0],999)
   assert.equal(c.rank,0)
-  for(const u of b.slice(3,5))g.hit(u,a[0],999)
+  for(const u of b.slice(3,10))g.hit(u,a[0],999)
   assert.equal(c.rank,1)
   assert.ok(a.every(u=>u.rank===1&&u.accuracy>.72))
-  for(const u of a.slice(0,3))g.hit(u,b[5],999)
-  g.hit(a[4],b[5],38)
+  for(const u of a.slice(0,3))g.hit(u,b[11],999)
+  g.hit(a[4],b[11],38)
   run(g,.5)
   const s=g.stock[0],start={...s},rates=g.rates(0)
   assert.equal(g.retreat(0,keys(a)),'')
@@ -325,62 +384,70 @@ test('retreat locks out orders, heals casualties and pays for replacements witho
 })
 test('one surviving gunner can retreat for paid replacement crew with the same veteran rank',()=>{
   const g=make(),[gun]=g.muster(0,'fieldgun')
-  place(g,[gun],55,g.camps[0].z-58)
+  place(g,g.guns,55,g.camps[0].z-58)
   const shot={squad:gun.rangeSquad,rank:0,team:0,type:'fieldgun'}
-  for(const u of g.muster(1,'jaeger').slice(0,8))g.hit(u,shot,999)
+  for(const u of g.muster(1,'jaeger').slice(0,15))g.hit(u,shot,999)
   assert.equal(gun.rank,1)
-  for(const man of gun.crew.slice(0,2))g.hit(man,{type:'pikeman',team:1},999)
-  g.retreat(0,[gun.id]);run(g,62)
-  assert.ok(distance(gun,g.camps[0])<18)
-  assert.equal(livingCrew(gun).length,3)
-  assert.ok(livingCrew(gun).every(u=>u.rank===1))
-  assert.equal(g.records[0].replaced,2)
+  for(const man of g.guns.flatMap(u=>u.crew).slice(0,8))g.hit(man,{type:'pikeman',team:1},999)
+  const start={x:gun.x,z:gun.z}
+  g.retreat(0,[gun.id]);run(g,85)
+  const crew=g.army(0)[0]
+  assert.ok(distance(centre(crew),g.camps[0])<18)
+  assert.ok(gun.abandoned&&distance(gun,start)<.01)
+  assert.equal(crew.length,9)
+  assert.ok(crew.every(u=>u.rank===1&&u.type==='gunner'&&!u.parentId))
+  assert.equal(g.records[0].replaced,8)
 })
-for(const [role,mode] of [['pikeman','retreat'],['musketeer','move'],['grenadier','retreat']]){
-  test(role+' squad catches and repeatedly strikes the moving crew on one order ('+mode+')',()=>{
-    const g=make(),[gun]=g.muster(1,'fieldgun'),group=g.muster(0,role)
-    // Keep the original eight pursuers. A full company can kill the entire
-    // crew in one round, without exercising the repeated chase.
-    for(const u of group.splice(8))g.hit(u,gun,999)
-    run(g,.04)
-    place(g,[gun],188,31);place(g,group,181,31)
-    for(const u of [gun,...group])u.angle=Math.PI/2
+for(const role of ['pikeman','musketeer','grenadier']){
+  test(role+' squad pursues the escaping gun crew while the battery stays behind',()=>{
+    const g=make(),guns=g.muster(1,'fieldgun'),group=g.muster(0,role)
+    const crew=guns.flatMap(m=>m.crew)
+    place(g,guns,188,31);place(g,group,181,31)
     if(role!=='pikeman')g.command(0,{action:'bayonet',ids:keys(group)})
-    assert.equal(g.command(1,{action:mode==='retreat'?'retreat':'order',ids:[gun.id],x:270,z:31,mode:'move'}),'')
-    assert.equal(g.command(0,{action:'order',ids:keys(group),x:gun.x,z:gun.z,target:gun.id}),'')
+    // Make gunners march after a voluntary dismount. Pursuit must target
+    // the men who actually left the pieces, even when their IDs split.
+    assert.equal(g.command(1,{action:'retreat',ids:[guns[0].id]}),'')
+    for(const man of crew)man.retreating=false
+    assert.equal(g.command(1,{action:'order',ids:[crew[0].id],x:270,z:31,mode:'move'}),'')
+    assert.equal(g.command(0,{action:'order',ids:keys(group),x:188,z:31,target:crew[0].id}),'')
     const hits=new Map()
-    for(let i=0;i<30*24&&!gun.abandoned;i++){
+    for(let i=0;i<30*78&&crew.some(m=>m.hp>0);i++){
       g.tick(1/30)
       for(const e of g.events.splice(0))if(e.type==='pike'||e.type==='bayonet'){
-        assert.ok(gun.crew.some(m=>m.id===e.targetId))
-        if(gun.anim==='walk')hits.set(e.sourceId,(hits.get(e.sourceId)??0)+1)
+        assert.ok(crew.some(m=>m.id===e.targetId))
+        hits.set(e.sourceId,(hits.get(e.sourceId)??0)+1)
       }
     }
-    assert.ok(gun.x>190)
-    assert.ok([...hits.values()].some(n=>n>=2),'the same pursuer should land several hits while the gun rolls')
-    assert.ok(gun.abandoned)
-    assert.equal(gun.hp,gun.maxHp)
+    assert.ok(crew.some(m=>m.x>190))
+    assert.ok([...hits.values()].some(n=>n>=2))
+    assert.ok(guns.every(m=>m.x===188&&m.hp===m.maxHp&&m.abandoned))
+    assert.ok(crew.every(m=>!m.hp))
     run(g,.5)
     assert.ok(group.every(u=>!u.rangeAttack))
   })
 }
-test('stopping pursuit during a pike thrust cancels the strike and lets the gun escape',()=>{
-  const g=make(),group=g.muster(0,'pikeman'),[gun]=g.muster(1,'fieldgun')
-  place(g,[gun],208,31);place(g,group,201,31)
-  gun.angle=Math.PI/2
-  g.command(1,{action:'retreat',ids:[gun.id]})
-  g.command(0,{action:'order',ids:keys(group),x:gun.x,z:gun.z,target:gun.id})
+test('stopping pursuit during a pike thrust cancels the strike and lets the crew escape',()=>{
+  const g=make(),group=g.muster(0,'pikeman'),guns=g.muster(1,'fieldgun')
+  place(g,guns,208,31);place(g,group,201,31)
+  for(const u of group)u.silent=true
+  const crew=guns.flatMap(u=>u.crew)
+  g.command(1,{action:'retreat',ids:[guns[0].id]})
+  g.command(0,{action:'order',ids:keys(group),x:crew[0].x,z:crew[0].z,target:crew[0].id})
   for(let i=0;i<30*12&&!group.some(u=>u.windup>0);i++)g.tick(1/30)
   assert.ok(group.some(u=>u.windup>0))
+  const hp=crew.map(m=>m.hp)
   g.command(0,{action:'order',ids:keys(group),x:0,z:0,mode:'stop'})
+  assert.ok(group.every(u=>u.windup===0&&!u.strikeId))
+  run(g,.22)
+  assert.deepEqual(crew.map(m=>m.hp),hp) // the original thrust was cancelled
   run(g,6)
-  assert.ok(group.every(u=>!u.rangeAttack&&distance(u,gun)>8))
-  assert.ok(gun.crew.every(m=>m.hp===m.maxHp))
+  assert.ok(group.every(u=>!u.rangeAttack&&distance(u,centre(crew))>8))
+  assert.ok(crew.every(m=>m.hp>0)) // adjacent pikes can still defend themselves after Stop
 })
 test('a camp repairs after 15 quiet seconds, pauses on renewed damage and never revives',()=>{
   const g=make(),a=g.muster(0,'pikeman'),b=g.camps[1],home=g.camps[0]
   g.muster(1,'jaeger')
-  g.hit(b,a[0],400)
+  g.hit(b,a[0],1400)
   const damaged=b.hp
   run(g,14.9)
   assert.equal(b.hp,damaged)
@@ -415,11 +482,11 @@ test('a slow gun still besieging the camp prevents repairs between shots',()=>{
 test('destroying only a camp or only an army does not end play, abandoned guns never block victory',()=>{
   const g=make(),a=g.muster(0,'pikeman'),[gun]=g.muster(1,'fieldgun')
   run(g,.5);assert.equal(g.rangeResult,'')
-  g.hit(g.camps[1],a[0],10000);run(g,.5)
+  g.hit(g.camps[1],a[0],150000);run(g,.5)
   assert.equal(g.rangeResult,'');assert.ok(g.recruit(1,'jaeger'));assert.ok(g.retreat(1,[gun.id]))
-  for(const man of gun.crew)g.hit(man,a[0],999)
+  for(const man of g.guns.flatMap(u=>u.crew))g.hit(man,a[0],999)
   run(g,.5)
-  assert.equal(g.winner,0);assert.equal(g.rangeResult,'Победа');assert.equal(g.guns.length,1)
+  assert.equal(g.winner,0);assert.equal(g.rangeResult,'Победа');assert.equal(g.guns.length,3)
   const t=g.time;run(g,2);assert.equal(g.time,t)
 })
 test('both clients see their own army as blue, with identical geometry, capture, crew and ending',()=>{
@@ -434,24 +501,49 @@ test('both clients see their own army as blue, with identical geometry, capture,
   assert.equal(client.points[0].owner,0)
   assert.equal(client.camps[0].id,g.camps[1].id)
   assert.equal(client.get(gun.id).team,0);assert.equal(client.army(0).length,1)
-  assert.ok(gun.speed>0)
+  assert.equal(gun.speed,0)
+  assert.equal(client.army(0)[0].length,3)
   assert.equal(client.get(gun.id).speed,gun.speed)
   assert.equal(livingCrew(client.get(gun.id)).length,3)
   assert.equal(client.get(gun.id).rank,5)
-  assert.equal(client.companies.get(gun.rangeSquad).xp,2800)
+  assert.equal(client.companies.get(gun.rangeSquad).xp,5600)
   assert.ok(livingCrew(client.get(gun.id)).every(u=>u.rank===5))
   g.winner=1;g.rangeResult='Поражение';sync()
   assert.equal(client.rangeResult,'Победа')
 })
 test('AI takes supplies, withdraws hurt infantry, restores them and storms an undefended camp',()=>{
-  const g=new ControlGame({random:rng(123)})
+  // Start without the free batteries to exercise training and the original
+  // elimination objective against an undefended camp.
+  const g=new ControlGame({random:rng(123),startingSupply:false})
+  for(const team of [0,1])g.muster(team,'supply')
+  g.points=g.points.filter(p=>p.resource!=='victory')
   run(g,72,15)
   assert.ok(g.points.some(p=>p.owner===1))
-  const group=g.army(1)[0]
+  const group=g.army(1).find(([u])=>!u.crew)
   for(const u of group.slice(0,11))g.hit(u,{type:'musketeer',team:0},999)
   run(g,2,15)
   assert.ok(group.at(-1).retreating)
   run(g,480,15)
   assert.ok(g.records[1].replaced>=11)
+  // The camp now survives the first infantry wave. The bot must train
+  // artillery after the ten-minute gate and bring it to the siege.
+  assert.ok(g.camps[0].hp>0)
+  run(g,1400,15)
+  assert.ok(g.guns.some(u=>u.team===1&&u.rangeLastShot>600))
+  assert.equal(g.winner,1)
+})
+
+test('the bot scouts a defended camp and gets the starting battery into action on the flank',()=>{
+  const g=new ControlGame({random:rng(123)})
+  // Keep the opposing battery active. The score clock would end an
+  // uncontested match before either side needs to storm the camp.
+  g.points=g.points.filter(p=>p.resource!=='victory')
+  const guns=g.guns.filter(u=>u.team===1)
+  run(g,72,15)
+  const infantry=g.army(1).find(([u])=>!u.crew)
+  for(const u of infantry.slice(0,11))g.hit(u,{type:'musketeer',team:0},999)
+  run(g,980,15)
+  assert.ok(guns.some(u=>u.rangeLastShot>0&&distance(u,g.camps[0])<65))
+  assert.equal(g.camps[0].hp,0)
   assert.equal(g.winner,1)
 })

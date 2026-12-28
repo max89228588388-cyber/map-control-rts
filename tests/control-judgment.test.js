@@ -54,3 +54,19 @@ test('a badly outnumbered bot abandons a losing exchange',()=>{
   controlBot(g,1)
   assert.ok(a.every(u=>u.retreating))
 })
+
+test('a bot on campaign can pay for the first tow ahead of its gun without using the gun budget',()=>{
+  for(const men of [464,465]){
+    const g=new ControlGame({bots:[false,false],startingSupply:false,random:rng(73)})
+    g.muster(1,'supply')
+    g.time=540
+    company(g,1,'pikeman',215,90)
+    company(g,1,'musketeer',225,80)
+    company(g,1,'jaeger',235,80)
+    for(const p of g.points)p.owner=1
+    Object.assign(g.stock[1],{men,guns:93})
+    controlBot(g,1)
+    assert.equal(g.camps[1].queue[0]?.role==='tow',men===465)
+    if(men===465)assert.equal(g.stock[1].men,360)
+  }
+})

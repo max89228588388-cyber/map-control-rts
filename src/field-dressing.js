@@ -126,6 +126,20 @@ function buildSite(site,place){
     return
   }
   if(kind==='supplies'){crate(-.5,0);barrel(.68,0);return}
+  if(kind==='victory'){
+    // A field map, two scrolls and a brass lantern beside the standard.
+    for(const a of [-.86,.86])for(const b of [-.4,.4])place('board',hide,a,.42,b,.11,.94,.11)
+    place('board',oak,0,.9,0,2.12,.12,1.14)
+    place('bar',0xffe2a1,-.14,.977,0,1.19,.025,.8,0,.1)
+    for(const a of [-.72,.44])place('post',canvas,a,1.02,0,.095,.88,.095,PI/2,.1)
+    for(const s of [-1,1]){
+      place('bar',0x924127,.02*s,.995,s*.08,.59,.012,.035,0,s*.6)
+      place('post',iron,.83,1.19+s*.18,0,.31,.066,.31)
+    }
+    place('post',0xffcf68,.83,1.19,0,.24,.32,.24)
+    place('point',0xd4a354,.83,1.45,0,.27,.25,.27)
+    return
+  }
   if(kind==='ammo'){
     barrel(-1,-.33);barrel(-.13,-.27);barrel(-.57,.47)
     balls(.48,-.28)

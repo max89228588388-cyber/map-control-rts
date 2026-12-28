@@ -1,10 +1,11 @@
-import {COLUMN,RUSH,RUSH_COOLDOWN,MARCH_SPEED} from './control-rules.js'
+import {COLUMN,RUSH,RUSH_COOLDOWN,canRush,marchSpeed} from './control-rules.js'
 import {bearing,centre,deployment,distance,frontage,isMelee,offset,reachFrom,squareLine} from './range-tactics.js'
 
 export function setFiles(g,c,group,formation,angle){
   const n=group.length,mid=centre(group)
   const manualBlades=!['square','ranks'].includes(c.formation)&&!['square','ranks'].includes(formation)
   c.formation=formation
+  if(formation==='tercio')c.rushUntil=0
   c.formedCount=n
   const front=Math.ceil(n/3),middle=Math.ceil((n-front)/2)
   const depth=u=>Math.sin(angle)*u.x+Math.cos(angle)*u.z
@@ -15,7 +16,8 @@ export function setFiles(g,c,group,formation,angle){
   let change=false
   for(const [i,u] of order.entries()){
     u.formation=formation
-    u.marchSpeed=MARCH_SPEED[c.role]*(formation==='column'?COLUMN.speed:1)
+    if(formation==='tercio')u.rushing=false
+    u.marchSpeed=marchSpeed(c)
     u.fileRow=formation==='ranks'?(i<front?0:i<front+middle?1:2):null
     u.squareFacing=square?angle:null
     u.guard=square?guards.has(u.id):u.fileRow===0
@@ -33,13 +35,13 @@ export function setFiles(g,c,group,formation,angle){
 
 // A long move issued right after changing formation must converge near the
 // point of departure. Otherwise each soldier crosses the map on a diagonal.
-export function joinColumn(g,group){
-  const from=centre(group),to=centre(group.map(u=>u.rangePost))
+export function joinFormation(g,group){
+  const from=centre(group),to=centre(group.map(u=>u.rangeSlot??u.rangePost))
   const d=distance(from,to),lead=group[0].type==='rider'?10:7
   if(d<lead*2)return
   const dx=to.x-from.x,dz=to.z-from.z
   for(const u of group){
-    const p=u.rangePost
+    const p=u.rangeSlot??u.rangePost
     if(Math.hypot(p.x-dx-u.x,p.z-dz-u.z)<.6)continue
     const join={x:p.x-dx*(1-lead/d),z:p.z-dz*(1-lead/d)}
     const nav=g.navigation(u)
@@ -49,6 +51,30 @@ export function joinColumn(g,group){
     u.path=[join,...route]
     u.pathX=p.x;u.pathZ=p.z;u.rev=nav.rev;u.reach=0;u.slow=0;u.closest=Infinity
   }
+}
+
+// Approach in a block, even when a wide enemy line has given every pike
+// a different target. Release individual files only for the last few steps.
+export function tercioAttack(g,group,targets,pack){
+  const mid=centre(group),aim=centre(targets)
+  const contact=targets.some(t=>distance(t,mid)<6+t.radius)
+  if(contact||targets.some(t=>t.kind==='building'||t.fortId||t.rangeRoom)){
+    if(pack.line){
+      for(const u of group)u.rangeSlot=u.rangeMarch=null
+      pack.line=pack.aim=null
+    }
+    return
+  }
+  if(pack.line&&(g.time<pack.replan||distance(aim,pack.aim)<2))return
+  const angle=bearing(mid,aim)
+  const slots=deployment(g,group,aim.x,aim.z,angle)
+  pack.aim=aim;pack.replan=g.time+.75;pack.line=slots
+  for(const p of slots){
+    const u=g.get(p.id)
+    u.rangeSlot=p;u.goalX=p.x;u.goalZ=p.z;u.rangeFacing=angle;u.path=null
+  }
+  g.startMarch(group)
+  if(slots.length===group.length)joinFormation(g,group)
 }
 
 // Only a remnant with no shooters left needs to close to bayonet range.
@@ -139,7 +165,7 @@ export function repel(g,u,t){
 }
 export function rush(g,c){
   const ability=RUSH[c.role]
-  if(!ability||c.readyAt>g.time+1e-7)return false
+  if(!canRush(c)||c.readyAt>g.time+1e-7)return false
   c.rushUntil=g.time+ability.duration
   c.readyAt=g.time+RUSH_COOLDOWN
   return true
@@ -149,13 +175,13 @@ export function contactDistance(g,u,other,start,aim){
   if(u.formation==='ranks')return u.range+1.5
   if(!isMelee(u))return reachFrom(g.map,u,start,aim)+1.5
   if(u.formation==='square')return 9
-  if(!RUSH[g.companies.get(u.rangeSquad)?.role])return 10
+  if(!canRush(g.companies.get(u.rangeSquad)))return 10
   return isMelee(other)?10:Math.max(10,reachFrom(g.map,other,aim,start)+1)
 }
 
 export function autoRush(g,c,group){
   const ability=RUSH[c.role]
-  if(!ability||c.readyAt>g.time||group[0].retreating)return
+  if(!canRush(c)||c.readyAt>g.time||group[0].retreating)return
   const leader=group.find(u=>u.rangeAttack&&!u.rangeAttack.anchored)
   if(!leader)return
   const closing=group.filter(u=>u.task==='attack'&&(!u.rangeSlot||distance(u,u.rangeSlot)>1.6))

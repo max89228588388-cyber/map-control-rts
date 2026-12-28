@@ -23,13 +23,14 @@ function duel(role,count,spacing,seed=3){
 }
 test('two armed sides have the same five formations, guns and three-man crews',()=>{
   const g=new CombatRange('battle')
-  assert.deepEqual(g.rangeInitial,[36,36])
+  assert.deepEqual(g.rangeInitial,[44,44])
   for(const team of [0,1]){
     const side=g.units.filter(u=>u.team===team)
     assert.equal(squads(side).length,5)
     assert.ok(side.every(u=>g.nav.free(u.x,u.z)))
     for(const role of ['jaeger','musketeer','grenadier','pikeman'])assert.equal(squad(g,role,team).length,8)
-    assert.equal(squad(g,'fieldgun',team)[0].crew.length,3)
+    assert.equal(squad(g,'fieldgun',team).length,3)
+    assert.ok(squad(g,'fieldgun',team).every(u=>u.crew.length===3))
   }
 })
 test('the drag preview matches assigned slots, angle and actual facing after a march around cover',()=>{
@@ -59,8 +60,8 @@ test('multiple squads never share deployment slots, including at a map edge',()=
   const all=ids(g.units.filter(u=>!u.team&&!u.parentId))
   for(const p of [[80,70,.5],[2,2,-1.1],[68,65,Math.PI/2]]){
     const {points}=g.previewOrder(all,p[0],p[1],null,p[2])
-    assert.equal(points.length,33)
-    assert.equal(new Set(ids(points)).size,33)
+    assert.equal(points.length,32)
+    assert.equal(new Set(ids(points)).size,32)
     for(const point of points)assert.ok(g.nav.free(point.x,point.z)&&points.every(q=>q===point||distance(point,q)>1))
   }
 })
@@ -109,6 +110,7 @@ test('each outdoor cover has reachable slots on both sides and only protects acr
 test('a cover order has a firing side and a bayonet order gets soldiers back on their feet',()=>{
   const g=new CombatRange('battle',()=>.98),team=squad(g,'grenadier')
   g.redAdvance=false
+  for(const gun of g.guns)gun.silent=true
   g.orderSquads([team[0].id],67,81,null,'auto','trees68')
   run(g,14)
   assert.ok(team.every(u=>u.rangeCover&&distance(u,u.rangeCover.slot)<.3&&occupiedStance(u)==='kneel'))
@@ -160,7 +162,7 @@ test('a deployed gun respects its arc and a direct order traverses it to a new b
   run(g,2)
   assert.equal(gun.rangeLastShot,-Infinity)
   g.orderSquads([gun.id],foe.x,foe.z,foe.id)
-  run(g,2)
+  run(g,22)
   assert.ok(inGunArc(gun,foe)&&Number.isFinite(gun.rangeLastShot))
 })
 test('a gun keeps its loaded round if its target leaves the sector during aim',()=>{
@@ -178,12 +180,13 @@ test('a gun keeps its loaded round if its target leaves the sector during aim',(
   run(g,2)
   assert.equal(g.shots[0],1)
 })
-test('jaegers outrange and outshoot musketeers and win a stationary firefight',()=>{
+test('jaegers shoot farther and more accurately, but muskets win a sustained firefight',()=>{
   const {g,blue,red}=duel('musketeer',8,20)
   assert.ok(red[0].range>blue[0].range)
   assert.ok(shotAccuracy(red[0],blue[0])>shotAccuracy(blue[0],red[0]))
+  assert.ok(red[0].damage>blue[0].damage)
   run(g,120)
-  assert.equal(g.rangeResult,'Красные победили')
+  assert.equal(g.rangeResult,'Синие победили')
 })
 for(const role of ['musketeer','grenadier'])test('four '+role+'s with bayonets rout a full jaeger line in close combat',()=>{
   for(const seed of [11,27,39]){
@@ -212,13 +215,17 @@ test('changing weapons during an attack cancels the primed shot and retains the 
 })
 test('a full engagement finishes with a covered line and a timed counterattack',()=>{
   const g=new CombatRange('battle',rolls(11))
-  for(const [role,x,z,cover] of [['jaeger',67,50,'rocks68'],['musketeer',67,65,'fence68'],['grenadier',67,81,'trees68'],['pikeman',65,72],['fieldgun',61,67]]){
+  for(const [role,x,z,cover] of [['jaeger',67,50,'rocks68'],['musketeer',67,65,'fence68'],['grenadier',67,81,'trees68'],['pikeman',65,72]]){
     g.orderSquads([squad(g,role)[0].id],x,z,null,'auto',cover)
   }
   run(g,17)
   assert.ok(g.shots.every(n=>n>0))
   assert.ok(g.covered[0]>0)
   g.toggleBayonets(ids(g.units.filter(u=>!u.team)))
+  // Suppress the grenadiers opposite the counterattack before leaving cover.
+  const front=squad(g,'grenadier',1)[3]
+  g.orderSquads([g.guns[0].id],front.x,front.z,front.id)
+  assert.ok(g.guns.filter(u=>!u.team).every(u=>u.battery.point?.id===front.id))
   run(g,6)
   for(let i=0;i<45&&!g.rangeResult;i++){
     for(const group of squads(g.units.filter(u=>!u.team&&!u.parentId&&!u.abandoned))){

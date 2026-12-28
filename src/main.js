@@ -1,4 +1,7 @@
+import {batteryAction} from './battery.js'
 import {miniOrderTarget} from './control-markers.js'
+import {squadClick,rescueBox} from './control-selection.js'
+import {fortPlan,turnPlan,fortOf,atFort,built,canCrewFort,visibleFort} from './field-forts.js'
 import './control.css'
 import './practice.css'
 import {PracticeGame} from './practice.js'
@@ -9,56 +12,41 @@ import {ControlGame} from './control.js'
 import {CONTROL_TILT,frontYaw,mapTarget,startControlCamera,toggleFront} from './control-camera.js'
 import {setTilt,tiltDegrees} from './control-lens.js'
 import {CAPTURE_RADIUS} from './control-map.js'
+import {isVictory,victoryName} from './control-rules.js'
 import {openDuel} from './duel-client.js'
 import {GRID} from './control-hud.js'
-import {fieldVoice,FieldCalls} from './field-voices.js'
+import {woodOrder,stakePlan,stakeAt,timber,remainingBranches} from './field-stakes.js'
+import {fieldLines,fieldVoice,FieldCalls} from './field-voices.js'
 import {grenadeStatus,throwGrenade} from './range-grenade.js'
-import {bearing,squads,centre,isShooter} from './range-tactics.js'
+import {distance,bearing,squads,centre,isShooter} from './range-tactics.js'
 import {REVIEW_X,REVIEW_Z,REVIEW_YAW,TEXTURE_MODELS} from './range-review.js'
 import {CombatRange,RANGE_TITLE,ASSAULT_HILL} from './combat-range.js'
-import {council} from './council.js'
-import {recipes,labels} from './economy.js'
-import {prologue,firstViewing} from './prologue.js'
-import {Menus,$,prefs,store,read} from './menu.js'
-import {recruitGatherer} from './depots.js'
-import {connect} from './depot-roads.js'
-import {depotPanel} from './depot-panel.js'
-import {sendCrew,routeRoad} from './logistics.js'
-import {makeMap,clamp} from './map.js'
-import {DEFS,Game} from './sim.js'
+import {Menus,$,prefs} from './menu.js'
+import {clamp} from './map.js'
 import {makeRenderer} from './view.js'
 import {Battle} from './battle.js'
 import {Hud} from './hud.js'
 import {Speech} from './speech.js'
-import {archive} from './saves.js'
-import {openWiki} from './wiki.js'
 import {Sound} from './audio.js'
-import {campaign} from './emblems.js'
 
 let state=null,loading=false,now=performance.now(),frames=0,sample=now,stats=false,mouse={x:0,y:0,field:false}
 const sound=new Sound(),speech=new Speech(sound),keys=new Set()
-const menu=new Menus({start,async duel(code,host){
+const menu=new Menus({async duel(code,host){
   if(menu.connecting)return
   menu.connecting=true
   try{
     const link=await openDuel(code,host)
-    if(menu.screen==='controlLobby')await start(0,1,null,'control',link)
+    if(menu.screen==='controlLobby')await start('control',link)
     else link.close()
   }catch(error){if($('duelError'))$('duelError').textContent=error.message}
   finally{menu.connecting=false}
-},startRange:(scenario='battle')=>start(0,1,null,scenario),options(){sound.options(prefs);if(!prefs.voice||!prefs.sound)speech.stop();else if(speech.bus)speech.bus.gain.value=.84*prefs.voice;state?.hud.update(performance.now(),true)}})
+},startRange:start,options(){sound.options(prefs);if(!prefs.voice||!prefs.sound)speech.stop();else if(speech.bus)speech.bus.gain.value=.62*prefs.voice;state?.hud.update(performance.now(),true)}})
 const gesture=()=>sound.unlock(prefs)
 const playable=()=>state&&!loading&&!menu.screen&&state.game.status==='playing'
 const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
 function clearInput(){
   keys.clear();mouse.field=false
-  if(state){state.drag=null;state.mapDrag=false;$('world').style.cursor='default'}
-}
-function save(slot='save'){
-  if(!state||state.game.status!=='playing'||state.game.map.range)return false
-  const {game,view:v,ids,groups}=state
-  if(slot==='save')state.lastSave=game.time
-  return store(slot,{...game.save(),savedAt:Date.now(),camera:{x:v.x,z:v.z,yaw:v.yaw,span:v.span},ids,groups})
+  if(state){state.drag=null;state.mapDrag=false;state.fieldTap=state.rosterTap=null;$('world').style.cursor='default'}
 }
 function end(){
   $('game').classList.remove('rangeCompare','rangeMode','controlMode','controlMap','practiceMode')
@@ -69,31 +57,31 @@ function end(){
 }
 function back(){
   if(menu.switching)return
-  if(loading||menu.screen==='result')return
+  if(loading)return
   if(state?.review&&!menu.screen){command('rangeReview');return}
   if(!state){menu.hide();return}
-  if(menu.screen==='depot'||menu.screen==='council'||menu.screen==='pause'||(['wiki','archive'].includes(menu.screen)&&!menu.fromPause)){
+  if(menu.screen==='pause'){
     menu.hide();clearInput();return
   }
   if(menu.screen){menu.pause(state.game);return}
   if(state.mapFull){command('rangeOverview');return}
   if(state.cameraOpen){command('cameraPanel');return}
   if(state.rangeSettings){state.rangeSettings=false;state.hud.update(performance.now(),true);return}
-  if(state.placing||state.mode||state.drag){abort();return}
+  if(state.mode||state.drag){abort();return}
   speech.stop();clearInput();menu.pause(state.game)
 }
 function overviewSpan(view){
   const {region,battle}=view.map
   return battle?clamp(70/view.aspect,region.span,72):region.span
 }
-async function start(mission,difficulty,saved=null,scenario=null,link=null){
+async function start(scenario='battle',link=null){
   if(loading)return
   loading=true
   const practice=scenario==='practice',control=practice||scenario==='control'
-  menu.loading(practice?'Свободный полигон':control?'Контроль карты':scenario?RANGE_TITLE:campaign[mission].title)
+  menu.loading(practice?'Свободный полигон':control?'Контроль карты':RANGE_TITLE)
   try{
     await nextFrame();end()
-    const game=practice?new PracticeGame():control?new ControlGame(link?{bots:[false,false]}:{}):scenario?new CombatRange(scenario):new Game(makeMap(mission),difficulty,saved)
+    const game=practice?new PracticeGame():control?new ControlGame(link?{bots:[false,false],startingSupply:false}:{}):new CombatRange(scenario)
     if(link)game.network=true
     // Orient the empty lobby snapshot before the first fog update too.
     if(link?.team){
@@ -112,17 +100,16 @@ async function start(mission,difficulty,saved=null,scenario=null,link=null){
     const view=new Battle(game,renderer)
     if(control)startControlCamera(view,link?.team)
     else if(game.map.battle){view.span=overviewSpan(view);view.update()}
-    if(saved?.camera){Object.assign(view,saved.camera);view.update()}
-    await Promise.all([view.prepare(link?.team),scenario&&sound.battle.load()])
-    $('game').classList.toggle('rangeMode',!!scenario)
+    await Promise.all([view.prepare(link?.team),sound.battle.load()])
+    $('game').classList.add('rangeMode')
     $('game').classList.toggle('controlMode',control)
     $('game').classList.toggle('practiceMode',practice)
-    const ids=practice?[]:control?[game.camps[0].id]:scenario?game.units.filter(q=>!q.team&&!q.parentId&&(!game.map.battle||q.rangeSquad==='0:musketeer')).map(q=>q.id):saved?.ids??[game.units.find(q=>q.type==='worker'&&!q.team).id]
-    state={game,view,ids,link,paused:!!scenario&&!link,groups:saved?.groups||{},speed:1,acc:0,lastSave:game.time,
-      hover:null,drag:null,mapDrag:false,placing:null,mode:null,cursor:{x:0,z:0},valid:false,reason:'',lastClick:-1}
+    const ids=practice?[]:control?[game.camps[0].id]:game.units.filter(q=>!q.team&&!q.parentId&&(!game.map.battle||q.rangeSquad==='0:musketeer')).map(q=>q.id)
+    state={game,view,ids,link,paused:!link,groups:{},speed:1,acc:0,
+      hover:null,drag:null,mapDrag:false,mode:null,cursor:{x:0,z:0},valid:false,lastClick:-1}
     if(control)state.calls=new FieldCalls()
     if(practice)initPractice(state)
-    if(scenario&&!control){
+    if(!control){
       for(const [i,role] of ['musketeer','jaeger','grenadier','pikeman','fieldgun'].entries())
         state.groups[i+1]=game.units.filter(u=>u.rangeSquad==='0:'+role&&!u.parentId).map(u=>u.id)
     }
@@ -140,15 +127,6 @@ async function start(mission,difficulty,saved=null,scenario=null,link=null){
     menu.hide()
     if(link)link.connect(state)
     hud.update(performance.now(),true)
-    if(!scenario)save()
-    if(!scenario&&game.map.version===1)hud.flash('Старая карта сохранена. Новые земли и обозы доступны через «Выбор главы».')
-    if(!scenario&&!saved){
-      speech.say('intro'+mission,2)
-      if(!mission)hud.flash('Выберите казарму внизу и укажите место для стройки.')
-      else if(mission===4)hud.flash('Начните с тракта к золотой жиле. Кнопка в журнале слева.')
-      else if(game.peace)hud.flash('C · Откройте городской совет для строительства и управления')
-      else hud.flash(campaign[mission].goal)
-    }
     now=performance.now();sample=now;frames=0
   }catch(err){
     console.error(err)
@@ -161,28 +139,30 @@ async function start(mission,difficulty,saved=null,scenario=null,link=null){
 function abort(){
   if(!state)return
   const s=state
+  s.fortPlan=null
+  s.woodPreview=null
+  s.rescueChain=false
   if(s.practice)s.practice.plan=null
-  s.follow=null;s.anchor=s.mode=s.placing=s.drag=null;s.view.preview(null);s.valid=false;s.reason=''
+  s.mode=s.drag=null;s.view.preview(null);s.valid=false
   $('world').style.cursor='default'
 }
 const sideOf=g=>g.playerTeam??0
 function reply(s,unit,event){
   const line=fieldVoice(unit,sideOf(s.game),event)
-  if(line)speech.say(line,0,sound.location(unit,s.view)[0])
+  if(line)speech.say(line,sound.location(unit,s.view)[0])
 }
 function select(ids,center=false){
   const s=state,g=s.game,side=sideOf(g)
   abort()
   s.detaching=null
   const special=g.map.control&&(ids[0]===g.balloons[side].id||ids[0]===g.camps[side].id&&g.camps[side].hp>0)
-  s.ids=special?[ids[0]]:g.map.range?g.squadSelection(ids):[...new Set(ids)].filter(id=>g.get(id))
+  s.ids=special?[ids[0]]:g.squadSelection(ids)
   if(center)focusOn(s.ids)
   if(s.track&&!s.ids.some(id=>s.game.get(id)?.rangeSquad===s.track))s.track=null
   if(s.ids.length){
     sound.play('select')
     const u=s.game.get(s.ids[0])
     if(g.map.control)reply(s,u,'select')
-    else if(!g.map.range&&u?.kind==='unit'&&u.team===side)speech.say(u.type,0,sound.location(u,s.view)[0])
   }
   s.hud.update(performance.now(),true)
 }
@@ -197,7 +177,6 @@ function selectCompany(ids,add=false,center=false){
 function focusOn(ids){
   const s=state,group=ids.map(id=>s.game.get(id)).filter(Boolean)
   if(!group.length)return
-  s.follow=null
   for(const a of ['x','z'])s.view[a]=group.reduce((v,q)=>v+q[a],0)/group.length
   s.view.update()
 }
@@ -231,54 +210,9 @@ function cameraPreset(s,preset){
   s.lastHover=0;s.cameraOpen=false
   s.hud.update(performance.now(),true)
 }
-function placeError(type,p){
-  const {game:g,view}=state
-  if(!view.sources.some(q=>Math.hypot(q.x-p.x,q.z-p.z)<(q.kind==='building'?25:15)))return 'Разведайте этот участок'
-  if(type==='road'){
-    const a=state.anchor
-    return a?g.checkRoad(a.x,a.z,p.x,p.z):g.map.blocked(p.x,p.z)?'Дорогу нужно начинать на суше':''
-  }
-  return g.checkBuild(type,p.x,p.z)
-}
 function message(error){
   if(error){state.hud.flash(error,true);sound.play('error');return true}
   return false
-}
-function townAction(action,key){
-  const s=state,g=s.game,b=g.get(+key)
-  const workers=g.units.filter(u=>!u.team&&u.type==='worker'&&u.hp>0)
-  const pick=(x,z,selected)=>{
-    const score=u=>(selected&&s.ids.includes(u.id)?-5000:u.task==='idle'?0:u.task==='gather'?400:800)+Math.hypot(u.x-x,u.z-z)
-    return workers.sort((a,b)=>score(a)-score(b))[0]
-  }
-  if(action==='switch'||action==='suspend'){
-    if(!b||b.team||b.progress!==1||!recipes[b.type])return 'Мастерская недоступна'
-    if(action==='switch'){
-      b.mode=((b.mode||0)+1)%recipes[b.type].length
-      b.work=0;b.stopped=false
-      if(!menu.screen)s.hud.flash('Выбрано · '+recipes[b.type][b.mode][0])
-    }else b.stopped=!b.stopped
-    return ''
-  }
-  if(action==='build'){
-    const err=g.missing(DEFS[key].cost)
-    if(err)return err
-    const worker=pick(s.view.x,s.view.z,true)
-    if(!worker)return 'Наймите крестьянина в ратуше'
-    menu.hide();clearInput()
-    const active=s.ids.filter(id=>workers.some(u=>u.id===id))
-    select(active.length?active:[worker.id]);command('build',key)
-    return ''
-  }
-  if(action==='dispatch'){
-    const worker=b&&pick(b.x,b.z,false)
-    if(!worker)return 'Нет свободных жителей'
-    g.order([worker.id],b.x,b.z,b.id)
-    s.hud.flash('Крестьянин отправлен на '+(b.fire?'тушение':'ремонт'))
-  }
-  menu.hide();clearInput()
-  if(b&&(action==='dispatch'||action==='locate'))select([b.id],true)
-  return ''
 }
 function fieldOrder(action,data={}){
   const s=state,cmd={action,ids:s.ids.slice(),...data}
@@ -289,20 +223,6 @@ function command(k,n,add=false){
   const s=state
   if(loading||menu.switching)return
   if(k==='back'){back();return}
-  if(k==='silence'){speech.stop();return}
-  if(k==='prologue'||(k==='begin'&&menu.m===0&&!read('save')&&!read('won',[]).length&&firstViewing())){
-    speech.stop()
-    clearInput()
-    prologue(sound,prefs,failed=>{
-      if(k==='begin')menu.handle(k,n)
-      else if(failed)speech.advice(null,true)
-    })
-    return
-  }
-  if(s?.game.map.range&&['archive','advisor','city','hall','worker','wiki','build','train','upgrade'].includes(k))return
-  if(k==='advisor'&&s){speech.advice(s.game);return}
-  if(k==='wiki'){menu.fromPause=menu.screen==='pause';clearInput();speech.stop();openWiki(menu);return}
-  if(k==='archive'){if(menu.screen!=='confirm')menu.fromPause=menu.screen==='pause';clearInput();speech.stop();archive(menu,!!s,save);return}
   if((!s&&k!=='audio')||k==='options')speech.stop()
   if(menu.handle(k,n))return
   if(k==='home'){end();menu.home();return}
@@ -312,9 +232,23 @@ function command(k,n,add=false){
   if(s.review&&!['rangeReview','rangeReviewScale','rangeReviewDrill','rangeReviewRun',...TEXTURE_MODELS.map(m=>m.action),'rangeTeam','rangeTurn','rangeDetail','menu','options','exit','home'].includes(k))return
   const side=sideOf(g)
   const list=g.units.filter(u=>u.team===side)
-  const workers=list.filter(u=>u.type==='worker')
   const soldiers=list.filter(u=>u.type!=='worker'&&!u.support&&!u.towedBy)
   const id=ids[0]
+  if(k==='charge'||k==='platform'||k==='mark'||k==='callTow'){
+    abort()
+    const data=k==='mark'?{index:Number(n)}:k==='charge'?{charge:n}:{}
+    if(g.map.control){
+      if(k==='callTow'){
+        const tow=list.filter(u=>u.support==='tow'&&u.hp>0&&!u.towing&&!['hitch','pad'].includes(u.mode))
+          .sort((a,b)=>distance(a,g.get(id))-distance(b,g.get(id)))[0]
+        if(!tow){message('Нет свободного буксира');return}
+        const gun=g.get(id)
+        if(fieldOrder('order',{ids:[tow.id],x:gun.x,z:gun.z,target:id}))selectCompany([tow.id],false)
+      }else fieldOrder(k,data)
+    }else message(batteryAction(g,g.selected(ids),{action:k,...data}))
+    hud.update(performance.now(),true)
+    return
+  }
   if(g.map.control){
     if(s.link&&['pause','speed','rangeReset'].includes(k))return
     if(s.practice&&k.startsWith('practice')){
@@ -372,7 +306,13 @@ function command(k,n,add=false){
       hud.update(performance.now(),true)
       return
     }
-    if(k==='assist'){abort();s.mode='assist';hud.update(performance.now(),true);return}
+    if(k==='assist'){
+      const cancel=s.mode==='assist'&&g.get(id)?.support==='evac'&&!add
+      abort()
+      if(!cancel)s.mode='assist'
+      hud.update(performance.now(),true)
+      return
+    }
     if(k==='camp'){
       s.campPage=false
       if(s.practice)s.practice.folded=false
@@ -381,25 +321,39 @@ function command(k,n,add=false){
     }
     if(k==='balloon'){
       const b=g.balloons[side]
-      select([b.id],id===b.id||!v.sees(b.x,b.z,3))
+      select([b.id],n==='hotkey'&&(id===b.id||!v.sees(b.x,b.z,3)))
       return
     }
     if(k==='fly'){abort();s.mode='flight';return}
     if(k==='company'){
       if(s.mode==='escort'){issue(null,g.get(+n));return}
       const group=g.squadSelection([+n])
-      selectCompany(group,add,!add&&(ids.includes(+n)||!group.some(i=>{const u=g.get(i);return v.sees(u.x,u.z)})))
+      if(s.mode==='assist'&&g.get(id)?.support){issue(g.get(+n),g.get(+n));return}
+      selectCompany(group,add)
+      return
+    }
+    if(k==='fortify'||k==='turnFort'||k==='face'||k==='pad'||k==='unlimber'||woodOrder(k)){
+      const toggle=s.mode!==k
+      abort()
+      if(toggle){s.mode=k;s.hover=s.coverPreview=null}
+      hud.update(performance.now(),true)
+      return
+    }
+    if(k==='armFort'||k==='repairFort'||k==='heavy'){
+      abort()
+      if(fieldOrder(k,k==='armFort'?{weapon:n}:{}))sound.play('place')
+      hud.update(performance.now(),true)
       return
     }
     const action=({muster:'recruit',undoMuster:'cancel',clearRally:'clearRally',rangeRetreat:'retreat',
-      formation:'formation',rush:'rush',hover:'hover',recall:'recall',
+      formation:'formation',rush:'rush',ambush:'ambush',hover:'hover',recall:'recall',hold:'hold',
       automatic:'automatic',release:'release',unload:'unload',
-      rangeBayonet:'bayonet',rangeSilence:'silence',stop:'order'})[k]
+      rangeBayonet:'bayonet',rangeSilence:'silence',stop:'halt'})[k]
     if(action){
       abort()
       if(fieldOrder(action,k==='formation'?{formation:n,append:add}:{role:n,x:0,z:0,mode:'stop'})){
         if(k==='rangeRetreat')sound.play('retreat')
-        if(k==='stop'){sound.play('hold');reply(s,g.get(id),'hold')}
+        if(k==='stop')sound.play('hold')
       }
       hud.update(performance.now(),true)
       return
@@ -422,42 +376,12 @@ function command(k,n,add=false){
     if(k==='focus'&&!ids.length&&g.camps[side].hp>0){select([g.camps[side].id],true);return}
   }
   switch(k){
-    case 'depot':{
-      const b=g.get(id)
-      if(b?.type!=='warehouse'||b.progress<1||b.team)return
-      clearInput();speech.stop();hud.tooltip(null)
-      depotPanel(menu,g,b)
-      return
-    }
-    case 'collect':{
-      if(menu.screen!=='depot')return
-      const b=g.get(id),error=recruitGatherer(g,b,n)
-      if(error){depotPanel(menu,g,b,error);return}
-      menu.hide();clearInput()
-      hud.flash('Сборщик вышел на промысел · '+labels[n])
-      speech.say(n==='wood'?'wood':'gather')
-      break
-    }
-    case 'connect':{
-      if(menu.screen!=='depot')return
-      const b=g.get(id),to=g.get(+n)
-      const error=connect(g,b,to)
-      if(error){depotPanel(menu,g,b,error);return}
-      menu.hide();clearInput()
-      hud.flash('Бригада прокладывает дорогу к зданию «'+DEFS[to.type].name+'»')
-      speech.say('pave')
-      break
-    }
-    case 'city':clearInput();speech.stop();hud.tooltip(null);council(menu,s,n,townAction);return
-    case 'locate':case 'dispatch':case 'suspend':case 'switch':message(townAction(k,n));break
     case 'menu':back();break
-    case 'keepTown':
-      if(g.keepTown()){speech.stop();menu.hide();s.paused=false;clearInput();save();hud.flash('Свободное строительство · город сохранён')}
-      break
     case 'rangeSettings':s.rangeSettings=!s.rangeSettings;break
     case 'rangeGrenade':if(g.map.range){
       const status=grenadeStatus(g,ids,undefined,side)
       if(s.mode==='grenade'){abort();break}
+      if(status?.empty){message('Пополните гранаты у штаба или повозки');break}
       if(!status||status.remaining)break
       abort();s.mode='grenade';s.hover=s.coverPreview=null
       hud.tooltip(null)
@@ -480,7 +404,7 @@ function command(k,n,add=false){
         g.orderSquads(group.map(u=>u.id),p.x,p.z,null,'move',null,Math.PI/2)
       }
     }break
-    case 'rangeReset':if(g.map.range)start(0,1,null,g.map.scenario);break
+    case 'rangeReset':start(g.map.scenario);break
     case 'rangeEnemy':if(g.map.range)g.setAdvance();break
     case 'rangeEnemyRetreat':if(g.map.range)g.retreatEnemy();break
     case 'rangeReview':if(g.map.range){
@@ -501,6 +425,10 @@ function command(k,n,add=false){
     case 'rangeVeteran':
     case 'rangeJaeger':
     case 'rangeGrenadier':
+    case 'rangeG11':
+    case 'rangeE23':
+    case 'rangeM12':
+    case 'rangeJerkin':
     case 'rangeTextures':if(s.review){
       const {variant}=TEXTURE_MODELS.find(m=>m.action===k)
       const textures=!s.review.textures||s.review.variant!==variant
@@ -546,70 +474,81 @@ function command(k,n,add=false){
     case 'rangeOverview':if(g.map.range){
       v.x=g.map.home.x;v.z=g.map.home.z;v.yaw=g.map.region.yaw;v.span=overviewSpan(v);v.update()
     }break
-    case 'retry':start(g.mission,g.difficulty);break
-    case 'next':start(g.mission+1,g.difficulty);break
-    case 'exit':if(g.map.range){end();menu.home();return}if(!save()){menu.show('unsaved','<p>Браузер не смог сохранить игру. Выйти без сохранения?</p><button class="btn" data-do="home">Выйти</button>');break}
-      end();menu.home();return
+    case 'exit':end();menu.home();return
     case 'pause':s.paused=!s.paused;sound.play(g.map.range&&!s.paused?'resume':'pause');break
     case 'speed':s.speed=({1:1.5,1.5:2,2:.5,.5:1})[s.speed];break
-    case 'freight':{
-      const loads=g.supply.loads.filter(f=>f.travel>0)
-      const r=g.map.route,f=loads.find(e=>e.depot&&e.depot===id)||loads.find(e=>e.depot)||loads.find(e=>e.remote)||loads.find(e=>e.cart)||loads[0]
-      if(f||r){
-        abort()
-        s.follow=f?.id
-        v.x=f?.x??r.cx;v.z=f?.z??r.cz;v.update()
-      }else hud.flash('Сборщики ещё готовят первую партию')
-      break
-    }
-    case 'route':{
-      const r=g.map.route
-      if(!r)break
-      const road=routeRoad(g)
-      if(!g.supply.open&&road&&g.units.some(u=>u.targetId===road.id)){
-        s.follow=null
-        v.x=r.x+(r.x2-r.x)*road.progress;v.z=r.z+(r.z2-r.z)*road.progress;v.update()
-      }else if(!message(sendCrew(g))){
-        abort()
-        hud.flash(g.supply.open?'Сборщики отправились на промысел':'Бригада мостит тракт. После стройки начнёт добычу.')
-        speech.say(g.supply.open?'gather':'pave')
-      }
-      break
-    }
-    case 'fold':hud.fold=!hud.fold;break
     case 'focus':focusOn(ids);break
-    case 'hall':select([g.halls[0].id],true);break
-    case 'worker':{
-      if(!workers.length){hud.flash('Наймите крестьянина в ратуше');select([g.halls[0].id],true);break}
-      const idle=workers.filter(u=>u.task==='idle'),set=idle.length?idle:workers
-      const u=set[(set.findIndex(u=>u.id===id)+1)%set.length]
-      select([u.id],!v.sees(u.x,u.z,-2));break
-    }
-    case 'army':if(g.peace){command('city','news');break}if(soldiers.length)select(soldiers.map(u=>u.id));else hud.flash('Наймите бойцов в казарме');break
+    case 'army':select(soldiers.map(u=>u.id));break
     case 'rangeSelect':if(g.map.range){
       const members=list.filter(u=>u.rangeSquad==='0:'+n&&!u.parentId)
       const center=members.every(u=>ids.includes(u.id))||!members.some(u=>v.sees(u.x,u.z,0))
       selectCompany(members.map(u=>u.id),add,center)
     }break
     case 'group':select(ids.filter(i=>g.get(i)?.type===n));break
-    case 'build':if(!message(g.missing(DEFS[n].cost))){abort();s.placing=n;s.reason='Выберите свободное место для постройки';s.hud.tooltip(null)}break
     case 'stop':
       abort()
-      if(g.map.range){
-        if(ids.length&&!g.rangeResult)sound.play('hold')
-        g.orderSquads(ids,0,0,null,'stop')
-      }else{speech.say('wait');g.order(ids,0,0,null,'stop')}
+      if(ids.length&&!g.rangeResult)sound.play('hold')
+      g.orderSquads(ids,0,0,null,'stop')
       break
     case 'abort':abort();break
-    case 'attack':case 'rally':abort();s.mode=k;break
-    case 'cancel':g.cancel(id,+n);break
-    case 'upgrade':if(!message(g.upgrade(id)))hud.flash('Улучшение добавлено в очередь');break
-    case 'train':if(!message(g.train(id,n)))sound.play('order');break
+    case 'attack':abort();s.mode=k;break
   }
   if(playable())hud.update(performance.now(),true)
 }
+function rescueSelection(s,d,e){
+  const {game:g,view:v}=s,team=sideOf(g)
+  let patients
+  if(d.box)patients=rescueBox(v,d,team).map(pin=>pin.target)
+  else{
+    const hit=v.hitTest(d.x,d.y,true),p=v.ground(d.x,d.y)
+    const dist=w=>Math.hypot(w.x-p.x,w.z-p.z)
+    const w=hit?.wounded&&hit.team===team?hit:!p.sky&&g.wounded.filter(w=>w.hp&&w.team===team&&dist(w)<3)
+      .sort((a,b)=>dist(a)-dist(b))[0]
+    patients=w?[w]:[]
+  }
+  if(!patients.length){s.hud.flash(d.box?'В рамке нет своих раненых':'Обведите раненых рамкой или нажмите на крестик');return}
+  if(!fieldOrder('rescue',{patients:patients.map(w=>w.id),append:d.append||e.shiftKey}))return
+  sound.play('order');reply(s,g.get(s.ids[0]),'assist')
+  s.view.effect({...centre(patients),type:'move'})
+  abort()
+  if(e.shiftKey){s.mode='assist';s.rescueChain=true}
+  s.hud.update(performance.now(),true)
+}
 function issue(p,target=null,facing=null,append=false){
   const s=state,g=s.game,side=sideOf(g)
+  if(s.mode==='pad'||s.mode==='unlimber'||s.mode==='face'){
+    if(!p||p.sky){message('Укажите место на земле');return}
+    if(fieldOrder(s.mode==='face'?'order':s.mode,{x:p.x,z:p.z,angle:facing,mode:s.mode,append})){
+      sound.play('order');abort()
+    }
+    return
+  }
+  if(woodOrder(s.mode)){
+    if(!p||p.sky||facing?.sky){message('Укажите место на земле');return}
+    if(s.mode==='stakes'&&!facing){message('Протяните линию на поле боя');return}
+    if(fieldOrder(s.mode,{x:p.x,z:p.z,endX:facing?.x,endZ:facing?.z,append})){
+      abort();sound.play('place');s.hud.update(performance.now(),true)
+    }
+    return
+  }
+  if(s.mode==='turnFort'){
+    const fort=s.ids.map(id=>fortOf(g,g.get(id))).find(Boolean)
+    if(!fort){abort();return}
+    if(!p||p.sky||Math.hypot(p.x-fort.x,p.z-fort.z)<.5){message('Укажите направление фронта на земле');return}
+    const angle=bearing(fort,p),plan=turnPlan(g,fort,angle)
+    if(plan.error){message(plan.error);return}
+    if(fieldOrder('turnFort',{angle:plan.f.angle})){
+      abort();sound.play('place');s.hud.update(performance.now(),true)
+    }
+    return
+  }
+  if(s.mode==='fortify'){
+    if(!p||p.sky){message('Выберите свободное место на земле');return}
+    if(fieldOrder('fortify',{x:p.x,z:p.z,angle:facing,append})){
+      abort();sound.play('place');s.hud.update(performance.now(),true)
+    }
+    return
+  }
   if(s.mode==='escort'){
     if(!target||target.team!==side||!isShooter(target)){message('Укажите свой стрелковый отряд');return}
     if(fieldOrder('escort',{target:target.id})){
@@ -621,13 +560,28 @@ function issue(p,target=null,facing=null,append=false){
   }
   if(!s.ids.some(id=>g.get(id)?.team===side)&&!(g.map.control&&s.mode==='rally'))return
   if(g.map.control&&target?.kind==='hospital')target=g.camps[target.team]
-  if(g.map.control&&target?.wounded&&!s.ids.some(id=>g.get(id)?.support==='evac'))target=null
-  const flag=g.map.control&&!s.mode?.startsWith('grenade')&&s.mode!=='assist'&&
+  if(g.map.control&&target?.wounded&&target.team===side&&!s.ids.some(id=>g.get(id)?.support==='evac'))target=null
+  if(g.stakes?.length&&(!target||target.resource)&&!facing&&(!s.mode||s.mode==='attack')&&s.ids.some(id=>g.get(id)?.crew)){
+    const stake=stakeAt(g,p,side,1.25)
+    if(stake?.team===1-side)target=stake
+  }
+  const site=g.fleches?.length&&facing==null&&atFort(g,p.x,p.z,target?.fortId??target?.coverId)
+  if(site&&!target?.wounded&&visibleFort(g,site,side)&&s.mode!=='move'&&s.mode!=='grenade'&&s.mode!=='assist'){
+    if(site.team!==side&&built(site)&&s.ids.some(id=>g.get(id)?.crew)){
+      const score=q=>Math.hypot(q.x-p.x,q.z-p.z)
+      target=site.parts.filter(q=>q.hp).sort((a,b)=>score(a)-score(b))[0]
+    }else if(!target||target.kind==='range-cover'||target.fortId){
+      const enemy=g.units.find(u=>u.fortId===site.id&&u.hp&&u.team!==side&&g.canSee(side,u))
+      target=enemy??{kind:'range-cover',coverId:site.id,x:site.x,z:site.z}
+    }
+  }
+  if(target?.resource&&s.ids.some(id=>g.get(id)?.battery||g.get(id)?.support==='tow'))target=null
+  const flag=g.map.control&&!s.mode?.startsWith('grenade')&&!s.ids.every(id=>g.get(id)?.battery||g.get(id)?.support==='tow')&&s.mode!=='assist'&&
     (target?.resource?target:!target&&!s.mode&&facing==null&&g.points.find(q=>Math.hypot(q.x-p.x,q.z-p.z)<=CAPTURE_RADIUS))
   if(flag){p={x:flag.x,z:flag.z};target=null}
   if(g.map.control&&target?.rangeRoom&&target.team===side&&!s.mode&&!g.get(s.ids[0])?.support)
     target={kind:'range-cover',x:target.x,z:target.z,coverId:target.rangeRoom}
-  if(g.map.control&&s.view.lens&&target&&['unit','building','range-cover'].includes(target.kind))
+  if(g.map.control&&s.view.lens&&target&&['unit','building','range-cover','wounded'].includes(target.kind))
     p={x:target.x,z:target.z}
   if(p.sky){s.hud.flash('Укажите место на земле');return}
   if(p.x<0||p.z<0||p.x>g.map.width||p.z>g.map.height){message('Цель за пределами карты');return}
@@ -659,23 +613,16 @@ function issue(p,target=null,facing=null,append=false){
     const gun=s.ids.map(id=>g.get(id)).find(u=>u?.type==='fieldgun')
     if(gun&&g.lane(gun,target).blocked)s.hud.flash('Цель закрыта от пушки. Смените позицию.')
   }
-  if(g.map.range){
-    if(g.rangeResult)return
-    if(g.map.control){
-      if(!fieldOrder(flag?'capture':'order',{x:p.x,z:p.z,point:flag?.id,target:target?.id,
-        cover:target?.coverId,mode:s.mode??'auto',angle:facing,append}))return
-    }else g.orderSquads(s.ids,p.x,p.z,target?.id,s.mode==='attack'?'attack':'auto',target?.coverId,facing)
-  }
-  else g.order(s.ids,p.x,p.z,target?.id,s.mode==='attack'?'attack':'auto',target?.coverId)
+  if(g.rangeResult)return
+  if(g.map.control){
+    if(!fieldOrder(flag?'capture':'order',{x:p.x,z:p.z,point:flag?.id,target:target?.id,
+      cover:target?.coverId,mode:s.mode??'auto',angle:facing,append}))return
+  }else g.orderSquads(s.ids,p.x,p.z,target?.id,s.mode==='attack'?'attack':'auto',target?.coverId,facing)
   const actor=g.get(s.ids[0])
   if(g.map.control){
     if(!attack)reply(s,actor,s.mode==='assist'?'assist':'order')
   }
-  else if(actor?.kind==='unit'&&!g.map.range){
-    const line=attack?'fight':actor.type==='worker'&&target?.kind==='node'?target.type==='wood'?'wood':'gather':actor.task==='road'?'pave':actor.task==='build'?'raise':'go'
-    speech.say(line,0,sound.location(actor,s.view)[0])
-  }
-  sound.play(g.map.range&&attack?'attack':'order');s.view.effect({...p,type:attack?'attack':'move'})
+  sound.play(attack?'attack':'order');s.view.effect({...p,type:attack?'attack':'move'})
   abort()
 }
 function minimap(e){
@@ -689,7 +636,7 @@ function minimap(e){
     else abort()
     return false
   }
-  if(state.mode==='grenade'&&e.button!==0){abort();return}
+  if((state.mode==='grenade'||woodOrder(state.mode))&&e.button!==0){abort();return}
   if(e.button===2||state.mode){
     const r=CAPTURE_RADIUS*(state.hud.markerScale??1)
     const target=g.map.control?miniOrderTarget(g,state.hud.marks,p,r,sideOf(g)):null
@@ -712,7 +659,8 @@ function pointer(e){
     d.x=mouse.x;d.y=mouse.y
     return
   }
-  if(d.practice){
+  if(d.stakes)return
+  if(d.practice||d.fort){
     if(Math.hypot(dx,dy)>6)d.angle=bearing(d.anchor,v.ground(mouse.x,mouse.y))
     return
   }
@@ -731,12 +679,12 @@ function pointer(e){
   if(!d.panning&&Math.hypot(dx,dy)<=5)return
   d.panning=true
   $('world').style.cursor='grabbing'
-  s.follow=s.track=null
+  s.track=null
   v.pan(-dx/v.scale,-dy/v.scale/Math.max(.3,v.sy));v.update()
   d.x=mouse.x;d.y=mouse.y
 }
 const swordCursor='url("data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32"><path fill="#fff1cc" stroke="#241810" stroke-width="2" stroke-linejoin="round" d="M26 3l-1 8-12 12-4-4L21 5z"/><path fill="#8a5236" stroke="#241810" stroke-width="2" stroke-linejoin="round" d="M7 16l9 9-2 2-3-3-5 5-3-3 5-5-3-3z"/></svg>')+'") 26 3, crosshair'
-const squadTarget=(s,t)=>s.game.map.range&&t?.team===1-sideOf(s.game)&&(t.kind==='unit'||s.game.map.control&&t.kind==='building')&&t.hp>0&&s.ids.some(id=>{
+const squadTarget=(s,t)=>s.game.map.range&&t?.team===1-sideOf(s.game)&&(t.kind==='unit'||s.game.map.control&&(t.kind==='building'||t.wounded))&&t.hp>0&&s.ids.some(id=>{
   const u=s.game.get(id);return u?.team===sideOf(s.game)&&u.kind==='unit'&&u.hp>0
 })
 function placePractice(point,repeat,angle){
@@ -749,6 +697,46 @@ function hover(){
   const s=state,v=s.view
   if(s.review)return
   s.grenadeAim=null
+  s.fortPlan=null
+  s.woodPreview=null
+  if(woodOrder(s.mode)){
+    const g=s.game,side=sideOf(g)
+    const company=s.ids.map(id=>g.companies.get(g.get(id)?.rangeSquad)).find(c=>c&&!c.escortFor)
+    if(!company){abort();return}
+    s.hover=s.coverPreview=null
+    const p=mouse.field||s.drag?.stakes?v.ground(mouse.x,mouse.y):null
+    if(p&&!p.sky){
+      const anchor=s.drag?.anchor??p
+      if(s.mode==='stakes'){
+        const available=s.drag?.append?remainingBranches(company,s.ids.filter(id=>g.get(id)?.rangeSquad===company.key).length):company.branches
+        s.woodPreview=stakePlan(g,company,{x:anchor.x,z:anchor.z,endX:p.x,endZ:p.z},available)
+      }
+      if(s.mode==='chop'){
+        const trees=timber(g,p)
+        if(trees.length)s.woodPreview={trees}
+      }
+      if(s.mode==='dismantle'){
+        const part=stakeAt(g,p,side)
+        if(part)s.woodPreview={part}
+      }
+    }
+    $('world').style.cursor=s.woodPreview&&!s.woodPreview.error?'crosshair':'not-allowed'
+    return
+  }
+  if(s.mode==='fortify'||s.mode==='turnFort'){
+    s.hover=s.coverPreview=null
+    const p=s.drag?.anchor??(mouse.field?v.ground(mouse.x,mouse.y):null)
+    const builder=s.ids.map(id=>s.game.companies.get(s.game.get(id)?.rangeSquad))
+      .find(c=>s.mode==='turnFort'?c?.fortId&&canCrewFort(c.role):c?.role==='musketeer')
+    if(!builder){abort();return}
+    if(s.mode==='turnFort'){
+      const fort=fortOf(s.game,builder)
+      if(!fort){abort();return}
+      if(p&&!p.sky&&Math.hypot(p.x-fort.x,p.z-fort.z)>=.5)s.fortPlan=turnPlan(s.game,fort,bearing(fort,p))
+    }else if(p&&!p.sky)s.fortPlan=fortPlan(s.game,sideOf(s.game),p.x,p.z,s.drag?.angle,builder.key)
+    $('world').style.cursor=s.fortPlan&&!s.fortPlan.error?'crosshair':'not-allowed'
+    return
+  }
   if(s.mode==='placeSquad'){
     s.hover=s.coverPreview=null
     const p=s.drag?.anchor??(mouse.field?v.ground(mouse.x,mouse.y):null)
@@ -762,12 +750,13 @@ function hover(){
     $('world').style.cursor='crosshair'
     return
   }
-  if(!mouse.field||s.drag?.box||s.drag?.panning||s.mapDrag||(!s.placing&&!s.mode&&now<s.panUntil)){
+  if(!mouse.field||s.drag?.box||s.drag?.panning||s.mapDrag||(!s.mode&&now<s.panUntil)){
     s.hover=null;s.coverPreview=null;s.lastHover=0;s.valid=false;v.preview(null)
     if(!s.drag?.panning)$('world').style.cursor='default'
     return
   }
   s.cursor=v.ground(mouse.x,mouse.y)
+  if(s.mode==='face'||s.mode==='pad'||s.mode==='unlimber'){s.hover=s.coverPreview=null;$('world').style.cursor='crosshair';return}
   if(s.mode==='grenade'){
     s.hover=s.coverPreview=null
     s.grenadeAim=grenadeStatus(s.game,s.ids,s.cursor,sideOf(s.game))
@@ -775,12 +764,7 @@ function hover(){
     $('world').style.cursor=s.valid?'crosshair':'not-allowed'
     return
   }
-  const place=s.placing
-  if(place){
-    s.reason=placeError(place,s.cursor);s.valid=!s.reason
-    v.preview(place,s.cursor.x,s.cursor.z,s.valid)
-    s.hover=null
-  }else if(!s.lastHover||now-s.lastHover>72||Math.hypot(mouse.x-s.mx,mouse.y-s.my)>3){
+  if(!s.lastHover||now-s.lastHover>72||Math.hypot(mouse.x-s.mx,mouse.y-s.my)>3){
     s.hover=v.hitTest(mouse.x,mouse.y);s.mx=mouse.x;s.my=mouse.y;s.lastHover=now
   }
   s.coverPreview=null
@@ -788,18 +772,21 @@ function hover(){
     $('world').style.cursor=s.hover?.team===sideOf(s.game)&&isShooter(s.hover)?'crosshair':'not-allowed'
     return
   }
-  if(s.game.map.range&&!s.placing&&s.mode!=='attack'&&s.hover?.team!==1-sideOf(s.game)){
+  if(s.mode!=='attack'&&s.hover?.team!==1-sideOf(s.game)){
     const cover=s.hover?.coverId??(s.hover?.type==='house'?'house':null)
     if(cover||!s.hover?.rangeRoom&&s.game.map.cover.some(c=>inBox(s.cursor.x,s.cursor.z,c,3)))
       s.coverPreview=s.game.previewOrder(s.ids,s.cursor.x,s.cursor.z,cover).layout
   }
-  const cursor=squadTarget(s,s.hover)?swordCursor:s.coverPreview?.points.length?'crosshair':place||s.mode?place&&!s.valid?'not-allowed':'crosshair':s.hover?'pointer':'default'
+  const cursor=squadTarget(s,s.hover)?swordCursor:s.coverPreview?.points.length?'crosshair':s.mode?'crosshair':s.hover?'pointer':'default'
   if($('world').style.cursor!==cursor)$('world').style.cursor=cursor
 }
 document.addEventListener('pointerdown',e=>{
   gesture();if(!playable())return
   const s=state,el=e.target
   if(s.review||s.drag||s.mapDrag||e.button>2)return
+  const tap=s.fieldTap
+  s.fieldTap=null
+  if(el.id==='world'||el.id==='map')s.rosterTap=null
   if(el.id==='map'){
     e.preventDefault()
     const pan=e.button===0&&!s.mode
@@ -817,9 +804,30 @@ document.addEventListener('pointerdown',e=>{
     el.style.cursor='grabbing'
     return
   }
+  if(woodOrder(s.mode)&&e.button!==1){
+    if(e.button===2)abort()
+    else if(s.mode==='stakes')s.drag={id:e.pointerId,x,y,button:0,stakes:true,anchor:s.view.ground(x,y),append:e.shiftKey}
+    else issue(s.view.ground(x,y),null,null,e.shiftKey)
+    return
+  }
+  if((s.mode==='turnFort'||s.mode==='face')&&e.button!==1){
+    if(e.button===2)abort()
+    else issue(s.view.ground(x,y))
+    return
+  }
+  if((s.mode==='fortify'||s.mode==='pad'||s.mode==='unlimber')&&e.button!==1){
+    if(e.button===2)abort()
+    else s.drag={id:e.pointerId,x,y,button:0,fort:true,anchor:s.view.ground(x,y),append:e.shiftKey}
+    return
+  }
   if(s.mode==='placeSquad'&&e.button!==1){
     if(e.button===2)abort()
     else s.drag={id:e.pointerId,x,y,button:0,practice:true,anchor:s.view.ground(x,y)}
+    return
+  }
+  if(s.mode==='assist'&&s.game.get(s.ids[0])?.support==='evac'&&e.button!==1){
+    if(e.button===2)abort()
+    else s.drag={id:e.pointerId,x,y,button:0,rescue:true,append:e.shiftKey}
     return
   }
   if(e.button!==0){
@@ -835,24 +843,8 @@ document.addEventListener('pointerdown',e=>{
     return
   }
   const p=s.view.ground(x,y),target=s.view.hitTest(x,y,!!s.mode)
-  if(s.placing){
-    const type=s.placing
-    if(type==='road'){
-      if(message(placeError(type,p)))return
-      if(!s.anchor){s.anchor=p;sound.play('place');return}
-      if(!message(s.game.buildRoad(s.ids,s.anchor.x,s.anchor.z,p.x,p.z))){
-        sound.play('place');speech.say('pave');abort();s.hud.flash('Началось мощение дороги')
-      }
-      return
-    }
-    const err=placeError(type,p)||s.game.build(s.ids,type,p.x,p.z)
-    if(!message(err)){
-      sound.play('place');speech.say('raise');abort()
-      const b=s.game.buildings.at(-1)
-      select([b.id]);s.hud.flash('Заложено здание «'+DEFS[type].name+'»')
-    }
-  }else if(s.mode)issue(p,target,null,e.shiftKey)
-  else s.drag={id:e.pointerId,x,y,button:0,box:false}
+  if(s.mode)issue(p,target,null,e.shiftKey)
+  else s.drag={id:e.pointerId,x,y,button:0,box:false,tap}
 })
 document.addEventListener('pointermove',pointer)
 document.documentElement.addEventListener('pointerleave',()=>{mouse.field=false})
@@ -873,11 +865,14 @@ document.addEventListener('pointerup',e=>{
     return
   }
   if(d.button!==e.button)return
+  if(d.rescue){rescueSelection(s,d,e);return}
+  if(d.stakes){issue(d.anchor,null,s.view.ground(mouse.x,mouse.y),d.append||e.shiftKey);return}
+  if(d.fort){issue(d.anchor,null,d.angle,d.append||e.shiftKey);return}
   if(d.practice){placePractice(d.anchor,e.shiftKey,d.angle);return}
   if(d.button===2){
     if(d.deploy&&d.angle!=null){issue(d.anchor,null,d.angle,d.append||e.shiftKey);return}
     const target=s.view.hitTest(d.x,d.y,true)
-    if(s.placing||s.mode==='grenade'||s.mode&&!squadTarget(s,target))abort()
+    if(s.mode==='grenade'||s.mode&&!squadTarget(s,target))abort()
     else issue(s.view.ground(d.x,d.y),target,null,d.append||e.shiftKey)
     return
   }
@@ -901,11 +896,13 @@ document.addEventListener('pointerup',e=>{
       else if(g.map.control&&hit?.team===sideOf(g)&&(hit.type==='hall'||hit.kind==='balloon')){s.campPage=false;selected=[hit.id]}
       else if(g.map.control&&hit?.resource){
         const p=hit
-        s.hud.flash('Точка №'+p.id+' · '+(p.contested?'Бой за точку':p.owner==null?'Нейтральная':p.owner?'У противника':'Под нашим контролем'))
+        const label=isVictory(p)?victoryName(p,sideOf(g)):'Точка №'+p.id
+        s.hud.flash(label+' · '+(p.contested?'Бой за точку':p.owner==null?'Нейтральная':p.owner?'У противника':'Под нашим контролем'))
         selected=s.ids
       }else if(hit?.team===sideOf(g)&&hit.kind==='unit'){
-        const group=g.squadSelection([hit.id])
-        selected=e.shiftKey?(prev.includes(hit.id)?prev.filter(id=>!group.includes(id)):prev.concat(group)):group
+        const click=squadClick(g,v,hit,prev,d.tap,e)
+        s.fieldTap=click.tap
+        selected=click.ids
       }else if(e.shiftKey)selected=prev
     }else if(hit){
       selected=[hit.id]
@@ -919,6 +916,7 @@ document.addEventListener('pointerup',e=>{
 })
 document.addEventListener('contextmenu',e=>e.preventDefault())
 document.addEventListener('wheel',e=>{
+  if(state)state.fieldTap=null
   if(playable()&&state.game.map.control&&e.altKey&&e.target.id==='world'){
     e.preventDefault()
     if(state.drag||state.mapDrag)return
@@ -947,10 +945,27 @@ document.addEventListener('input',e=>{
 })
 function activateButton(b,shift){
   if(!b||b.disabled||loading)return
-  if(b.getAttribute('aria-disabled')==='true'){if(b.dataset.hint)state?.hud.tooltip(b);return}
+  if(b.getAttribute('aria-disabled')==='true'){
+    if(b.dataset.hint)state?.hud.tooltip(b)
+    if(b.dataset.feedback)state?.hud.flash(b.dataset.feedback)
+    return
+  }
   gesture()
   if(b.tagName==='BUTTON')b.blur()
   const [action,value]=b.dataset.do.split(':')
+  // The HUD can replace the button between the clicks, so identify the
+  // company itself. A selected or off-screen company is still a single click.
+  if((action==='company'||action==='balloon')&&b.closest('#shortcuts')&&state){
+    const s=state,g=s.game,air=action==='balloon',t=performance.now()
+    const id=air?g.balloons[sideOf(g)].id:+value
+    const key=air?id:g.get(id)?.rangeSquad
+    if(!shift&&key!=null&&s.rosterTap?.key===key&&t-s.rosterTap.time<380&&s.ids.includes(id)){
+      s.rosterTap=null
+      focusOn(air?[id]:g.squadSelection([id]))
+      return
+    }
+    s.rosterTap=shift||!air&&(s.mode==='assist'||s.mode==='escort')?null:{key,time:t}
+  }else if(state)state.rosterTap=null
   if(!state?.game.map.range||!['stop','pause','rangeRetreat','rangeBayonet','rangeInspect'].includes(action))sound.play('click')
   command(action,value,shift)
 }
@@ -958,14 +973,14 @@ document.addEventListener('click',e=>activateButton(e.target.closest('[data-do]'
 document.addEventListener('pointerover',e=>{if(playable())state.hud.tooltip(e.target.closest('[data-info],[data-hint]'))})
 document.addEventListener('keydown',e=>{
   const k=e.code
+  if(state&&!e.repeat)state.fieldTap=null
   if(!sound.ctx)gesture()
   if(e.altKey&&(k==='Enter'||k==='NumpadEnter')){
     e.preventDefault();if(!e.repeat)command('screen');return
   }
-  if(k==='KeyC'&&menu.screen==='council'&&!e.repeat){back();return}
   if(k==='F2'&&playable()&&state.game.map.control){
     e.preventDefault()
-    if(!e.repeat)command('balloon')
+    if(!e.repeat)command('balloon','hotkey')
     return
   }
   if(k==='F1'&&playable()&&state.game.map.control){
@@ -978,11 +993,9 @@ document.addEventListener('keydown',e=>{
     else state.hud.flash('Штаб уничтожен',true)
     return
   }
-  if(k==='F1'&&!loading&&(!menu.screen||menu.screen==='pause'||menu.screen==='wiki')){
-    e.preventDefault();if(menu.screen==='wiki')back();else command('wiki');return
+  if(k==='F1'&&!state&&!loading&&(!menu.screen||menu.screen==='help')){
+    e.preventDefault();if(!e.repeat){if(menu.screen==='help')back();else command('help')}return
   }
-  if(k==='F9'&&!menu.screen&&!loading){e.preventDefault();command('archive');return}
-  if(k==='F5'&&playable()&&!state.game.map.range){e.preventDefault();state.hud.flash(save('slot-1')?'Быстрое сохранение · Ячейка 1':'Не удалось сохранить');return}
   if(k==='Escape'){e.preventDefault();if(!e.repeat)back();return}
   if(!playable()||e.altKey||e.metaKey)return
   if(k==='F3'){e.preventDefault();stats=!stats;$('stats').hidden=!stats;return}
@@ -1015,9 +1028,10 @@ document.addEventListener('keydown',e=>{
       keys.add(k);return
     }
     if(k==='Tab'){e.preventDefault();if(!e.repeat)command('rangeOverview');return}
-    if(k==='KeyT'){e.preventDefault();if(!e.repeat)command('alignFront');return}
+    if(k==='KeyK'){e.preventDefault();if(!e.repeat)command('alignFront');return}
     if(k==='KeyH'){e.preventDefault();if(!e.repeat)command('camp');return}
-    if(k.startsWith('Key')&&(GRID+'KL').includes(k.slice(3))){
+    if(k==='KeyJ'){e.preventDefault();if(!e.repeat)command('army');return}
+    if(k.startsWith('Key')&&(GRID+'TYUIO').includes(k.slice(3))){
       e.preventDefault()
       if(!e.repeat)activateButton($('panel').querySelector('[data-grid="'+k.slice(3)+'"]'),e.shiftKey)
       return
@@ -1025,21 +1039,23 @@ document.addEventListener('keydown',e=>{
   }
   keys.add(k)
   const rangeKey=state.game.map.range&&({KeyM:'rangeMove',KeyG:'rangeGrenade',KeyB:'rangeBayonet',KeyV:'rangeSilence',KeyZ:'rangeRetreat',KeyH:'focus'}[k])
-  const act=rangeKey||{KeyC:'city',Space:'pause',KeyH:'hall',KeyB:'worker',KeyF:'army',KeyR:'attack',KeyX:'stop',KeyP:'pause',KeyV:'advisor'}[k]
+  const act=rangeKey||{Space:'pause',KeyF:'army',KeyR:'attack',KeyX:'stop',KeyP:'pause'}[k]
   if(act){e.preventDefault();if(!e.repeat)command(act)}
 })
-document.addEventListener('keyup',e=>keys.delete(e.code))
+document.addEventListener('keyup',e=>{
+  keys.delete(e.code)
+  if(e.key==='Shift'&&state?.rescueChain&&!state.drag)abort()
+})
 window.addEventListener('cloudfailure',e=>state?.hud.flash(e.detail,true))
 window.addEventListener('savefailure',e=>state?.hud.flash(e.detail?'Сделана резервная копия. Проверьте свободное место.':'Не удалось сохранить игру. Проверьте свободное место.',true))
 window.addEventListener('blur',clearInput)
 document.addEventListener('fullscreenchange',refreshScreenButtons)
 document.addEventListener('webkitfullscreenchange',refreshScreenButtons)
 window.addEventListener('resize',()=>{if(state&&!loading){state.view.size();state.view.draw(0,state);state.hud.update(performance.now(),true)}})
-window.addEventListener('pagehide',()=>{state?.link?.close();save()})
-window.addEventListener('beforeunload',()=>save())
+window.addEventListener('pagehide',()=>state?.link?.close())
 document.addEventListener('visibilitychange',()=>{
   clearInput()
-  if(document.hidden&&playable()&&!state.link){save();state.paused=true}
+  if(document.hidden&&playable()&&!state.link)state.paused=true
   else now=performance.now()
 })
 function advance(s,dt){
@@ -1062,12 +1078,7 @@ function advance(s,dt){
   const turn=key('KeyE','BracketRight')-key('KeyQ','BracketLeft')
   if(!g.map.control||!s.drag&&!s.mapDrag)v.yaw+=turn*dt*1.35
   if(x||z||turn)s.panUntil=now+110
-  if(x||z)s.follow=s.track=null
-  if(s.follow){
-    const load=g.supply.loads.find(f=>f.id===s.follow)
-    if(load){v.x=load.x;v.z=load.z;s.panUntil=now+100}
-    else s.follow=null
-  }
+  if(x||z)s.track=null
   v.pan(x*step,z*step/Math.max(.3,v.sy));v.update()
   const simTime=s.paused?0:dt*s.speed
   if(s.link)s.link.apply(s)
@@ -1079,31 +1090,22 @@ function advance(s,dt){
   for(const e of g.events.splice(0)){
     if(g.map.control&&!s.link&&!s.practice&&!g.canSeeEvent(0,e))continue
     if(e.type==='fieldCall'){s.calls.add(e,sideOf(g),now);continue}
-    if(e.type==='dispatch'){if(e.team===sideOf(g))s.hud.flash(e.text,e.alarm);continue}
+    if(e.type==='dispatch'){
+      if(e.team===sideOf(g)){
+        s.hud.flash(e.text,e.alarm)
+        if(e.adjutant)s.calls.add(e,e.team,now)
+      }
+      continue
+    }
     if(e.text)s.hud.flash(e.text,true)
-    if(e.type==='fire')speech.say(g.get(e.targetId)?.fire?'burn':'storm',2)
-    if(e.type==='news'&&e.text?.includes('Совет ждёт'))speech.say('petition',2)
-    if(e.type==='feast')speech.say(e.text.startsWith('Ярмарка')?'fair':'feast',2)
-    if(e.type==='wave')speech.say('herald',1)
-    if(e.type==='delivery'&&e.remote&&g.supply.delivered===e.amount)s.hud.flash('Первая повозка прибыла с промысла!')
-    if(e.type==='build'&&e.entityType==='warehouse'&&!e.team)s.hud.flash('Склад готов. Выберите его и нажмите «Снабжение».')
-    if(e.type==='pave'&&e.completed&&!g.get(e.targetId)?.nextSection)s.hud.flash('Дорога готова · Скорость +30%')
-    if(!e.team&&e.type==='build'&&e.entityType==='barracks'&&!g.mission)speech.say('barracks',2)
-    else if(!e.team&&['train','build','upgrade'].includes(e.type))speech.say(({train:'reinforce',build:'report',upgrade:'upgrade'})[e.type],1)
-    if(!e.team&&['train','build','upgrade'].includes(e.type)){
-      s.hud.flash(({train:'В строю',build:'Построено',upgrade:'Улучшено'})[e.type]+' · '+DEFS[e.entityType].name)
-    }
-    if(!g.map.range&&e.type==='hit'&&e.team&&g.time-(s.lastAlarm??-50)>18){
-      s.hud.flash('Противник атакует!',true);s.lastAlarm=g.time
-    }
     v.effect(e);sound.event(e,v,s.speed)
   }
   s.ids=s.ids.filter(id=>{const e=g.get(id);return e&&(g.map.control?e.team===sideOf(g)&&!e.abandoned:e.team!==1||v.visible(e))})
   if(g.map.control){
     const call=s.calls.next(g,sideOf(g),speech.speaking,now)
-    if(call&&prefs.voice&&prefs.sound&&!document.hidden){
+    if(call&&fieldLines[call.line]&&prefs.voice&&prefs.sound&&!document.hidden){
       speech.stop()
-      speech.say(call.line,0,sound.location(call.unit,v)[0],call.report?seconds=>{
+      speech.say(call.line,call.unit?sound.location(call.unit,v)[0]:0,call.report?seconds=>{
         const reports=s.reports??=new Map()
         reports.set(call.unit.rangeSquad,performance.now()+Math.max(3000,seconds*1000+650))
       }:null)
@@ -1127,12 +1129,9 @@ function advance(s,dt){
       s.numbered.add(u.rangeSquad)
     }
   }
-  if(s.placing&&!s.ids.some(i=>g.get(i)?.type==='worker'))abort()
   hover()
   v.draw(simTime,s)
   s.hud.update(now)
-  if(g.status!=='playing'){abort();menu.result(g);sound.play(g.status);speech.say(g.status==='lost'?'lost':'win'+g.mission,2);return}
-  if(!g.map.range&&g.time-s.lastSave>20&&!save())s.hud.flash('Не удалось сохранить игру. Проверьте свободное место.',true)
   frames++
   if(now-sample>1000&&frames>1){
     const {triangles,drawCalls}=v.renderer.info.render

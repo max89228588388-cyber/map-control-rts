@@ -43,7 +43,7 @@ final class Game: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigatio
     #if !BOT_ONLY
     let duel = Duel()
     #endif
-    private var gameTitle: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Контроль карты" }
+    private var gameTitle: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Пики и порох" }
     private let page = Bundle.main.url(forResource: "Контроль карты", withExtension: "html")!
     private var savedFrame: NSRect = .zero
     private(set) var immersive = true
@@ -92,7 +92,17 @@ final class Game: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigatio
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(web)
         NSApp.activate()
-        web.loadFileURL(page, allowingReadAccessTo: page)
+        loadGame()
+    }
+
+    private func loadGame() {
+        // Streaming the large inline voice bank makes WebKit repeatedly copy
+        // the script as it grows. Keep the same file URL for profiles and saves.
+        if let document = try? Data(contentsOf: page, options: .mappedIfSafe) {
+            web.load(document, mimeType: "text/html", characterEncodingName: "utf-8", baseURL: page)
+        } else {
+            web.loadFileURL(page, allowingReadAccessTo: page)
+        }
     }
 
     private func installMenu() {
@@ -190,7 +200,7 @@ final class Game: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigatio
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if !quitting { webView.reload() }
+        if !quitting { loadGame() }
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
@@ -255,7 +265,7 @@ final class Game: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigatio
         guard let web else { return .terminateNow }
         if quitting { return .terminateLater }
         quitting = true
-        // Give the existing pagehide handler a chance to save the campaign.
+        // Let the page close its connection before the app exits.
         let finish: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self, self.quitting else { return }
             self.quitting = false

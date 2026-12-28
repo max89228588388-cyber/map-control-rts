@@ -110,7 +110,7 @@ export class View {
     this.x+=a.x-b.x;this.z+=a.z-b.z;this.update()
   }
   visible(e){
-    if(this.map.control)return this.map.practice||this.game.canSee(0,e)
+    if(this.map.control)return this.map.practice?!e.ambush||e.team===this.game.playerTeam:this.game.canSee(0,e)
     return this.map.range||e.team!==1||this.sources.some(q=>((q.x-e.x)**2+(q.z-e.z)**2)<(vision(q)+(e.kind==='building'?e.radius:0))**2)
   }
   sync(game){

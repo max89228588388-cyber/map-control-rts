@@ -1,11 +1,14 @@
 import {centre,squads,distance} from './range-tactics.js'
 import {routeFor} from './control-orders.js'
 import {CAPTURE_RADIUS} from './control-map.js'
+import {isVictory} from './control-rules.js'
+
+export const flagRadius=p=>CAPTURE_RADIUS+(isVictory(p)?3:0)
 
 export function squadMarkers(g,ids,scale,reports,now){
   const side=g.playerTeam??0
-  const visible=g.units.filter(u=>u.hp>0&&!u.parentId&&!u.abandoned&&(g.map.practice||g.canSee(side,u)))
-  const occupied=g.points.map(p=>({...p,r:CAPTURE_RADIUS*scale}))
+  const visible=g.units.filter(u=>u.hp>0&&!u.parentId&&!u.abandoned&&(g.map.practice&&!u.ambush||g.canSee(side,u)))
+  const occupied=g.points.map(p=>({...p,r:flagRadius(p)*scale}))
   for(const b of g.camps)if(b.hp)occupied.push({x:b.x,z:b.z,r:b.radius*scale*1.45})
   if(reports)for(const [key,end] of reports)if(end<=now)reports.delete(key)
   const marks=squads(visible).map(group=>{
@@ -34,12 +37,12 @@ export function squadMarkers(g,ids,scale,reports,now){
   return marks
 }
 export function miniOrderTarget(g,marks,p,r,side){
-  const flag=g.points.find(q=>distance(p,q)<=r)
+  const flag=g.points.find(q=>distance(p,q)<=r*flagRadius(q)/CAPTURE_RADIUS)
   if(flag)return flag
   const mark=marks?.find(m=>distance(m,p)<=m.r)
   if(mark){
     const u=g.get(mark.u.id)
-    if(u?.hp>0&&(g.map.practice||g.canSee(side,u)))return u
+    if(u?.hp>0&&(g.map.practice&&!u.ambush||g.canSee(side,u)))return u
   }
   const camp=g.camps[1-side],fort=g.redoubts?.find(b=>b.team!==side&&b.hp&&distance(b,p)<=Math.max(b.radius,r*.44)&&g.canSee(side,b))
   if(fort&&distance(p,fort)<distance(p,camp))return fort

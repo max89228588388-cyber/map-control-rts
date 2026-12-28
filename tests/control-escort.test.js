@@ -119,6 +119,7 @@ test('column gait follows the actual formation and retreat sends both squads bac
 
 test('the second seat controls both companies without transmitting a private escort to the opponent',()=>{
   const g=game(),a=g.muster(1,'reiter'),b=g.muster(1,'pikeman'),local=game()
+  order(g,a,'formation',{formation:'line'})
   order(g,b,'escort',{target:a[0].id})
   order(g,b,'order',{mode:'move',x:434,z:63})
   order(g,a,'formation',{formation:'column',append:true})

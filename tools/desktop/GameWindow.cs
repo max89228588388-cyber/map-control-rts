@@ -16,18 +16,18 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyProduct("Контроль карты")]
 [assembly: AssemblyDescription("Бой с ботом")]
 #else
-[assembly: AssemblyTitle("Венец Севера")]
-[assembly: AssemblyProduct("Венец Севера")]
-[assembly: AssemblyDescription("Летопись трёх городов")]
+[assembly: AssemblyTitle("Пики и порох")]
+[assembly: AssemblyProduct("Пики и порох")]
+[assembly: AssemblyDescription("Стратегия в реальном времени")]
 #endif
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 static class Launcher {
 #if BOT_ONLY
     internal const string Title="Контроль карты", Folder="MapControlRTS";
 #else
-    internal const string Title="Венец Севера", Folder="VenetsSevera";
+    internal const string Title="Пики и порох", Folder="VenetsSevera";
 #endif
     internal static string Root, Sdk, Site, Stamp;
     internal static bool Smoke;
@@ -261,7 +261,9 @@ sealed class GameWindow:Form {
         if(check!="true")throw new Exception("Secure local storage unavailable");
         Launcher.Log("PAGE "+await core.ExecuteScriptAsync("({title:document.title,origin:location.origin,gpu:!!navigator.gpu,errors:__probe})"));
         if(await core.ExecuteScriptAsync("document.body.hasAttribute('data-host-probe')")!="true"){
-#if BOT_ONLY
+#if !BOT_ONLY
+            await core.ExecuteScriptAsync("document.querySelector('[data-do=controlLobby]').click()");
+#endif
             await core.ExecuteScriptAsync("document.querySelector('[data-do=\"rangeStart:control\"]').click()");
             bool ready=false;
             for(int i=0;i<240;i++){
@@ -287,52 +289,6 @@ sealed class GameWindow:Form {
             if(!spawned || await core.ExecuteScriptAsync("__probe.length")!="0")
                 throw new Exception("Battle check failed: "+await core.ExecuteScriptAsync("__probe"));
             Launcher.Log("BOT BATTLE: recruited musketeers");
-#else
-            await core.ExecuteScriptAsync("document.querySelector('[data-do=prologue]').click()");
-            string movie="false";
-            for(int j=0;j<40 && movie!="true";j++){
-                await Task.Delay(150);
-                movie=await core.ExecuteScriptAsync("document.querySelector('.cinema video')?.videoWidth===1280");
-            }
-            Launcher.Log("PROLOGUE "+movie);
-            if(movie!="true")throw new Exception("Prologue metadata unavailable");
-            await core.ExecuteScriptAsync("document.querySelector('.cinema .skip').click()");
-            var fromBrowser = Path.Combine(Launcher.Root,"transfer.json");
-            var importing = File.Exists(fromBrowser);
-            if(importing){
-                var data = Convert.ToBase64String(File.ReadAllBytes(fromBrowser));
-                await core.ExecuteScriptAsync(
-                    "(()=>{document.querySelector('[data-do=archive]').click();const field=document.getElementById('importer');"+
-                    "const data=Uint8Array.from(atob('"+data+"'),c=>c.charCodeAt(0)),dt=new DataTransfer();"+
-                    "dt.items.add(new File([data],'campaign.json',{type:'application/json'}));"+
-                    "field.files=dt.files;field.dispatchEvent(new Event('change'));})()");
-            } else {
-                await core.ExecuteScriptAsync(
-                    "document.querySelector('[data-do=chapters]').click();document.querySelector('[data-do=begin]').click();document.querySelector('.cinema .skip')?.click();");
-            }
-            string ready="false";
-            for(int i=0;i<140 && ready!="true";i++){
-                await Task.Delay(250);
-                ready=await core.ExecuteScriptAsync("!document.getElementById('game').hidden&&document.getElementById('stats').textContent.length>0");
-                if(await core.ExecuteScriptAsync("!!document.querySelector('#modal.error')")=="true")break;
-            }
-            // Sample after shader compilation and the first complete frame interval.
-            if(ready=="true")await Task.Delay(2350);
-            Launcher.Log("GAME "+await core.ExecuteScriptAsync("({stats:document.getElementById('stats')?.textContent,errors:__probe})"));
-            using(var stream=File.Create(Path.Combine(Launcher.Root,"game.png")))
-                await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,stream);
-            var saved=await core.ExecuteScriptAsync(
-                "window.dispatchEvent(new Event('pagehide'));(JSON.parse(localStorage.getItem('crown-1-save'))?.time||0)>0");
-            Launcher.Log("SAVE "+saved);
-            if(importing){
-                var transferred=await core.ExecuteScriptAsync(
-                    "(()=>{const g=JSON.parse(localStorage.getItem('crown-1-save'));return g.time>35 && g.roads.length===1 && g.units.some(u=>u.task==='road')})()");
-                Launcher.Log("BROWSER ROAD IMPORT "+transferred);
-                if(transferred!="true")throw new Exception("Transfer failed");
-            }
-            if(await core.ExecuteScriptAsync("__probe.length")!="0")throw new Exception("Script error in game");
-            if(ready!="true"||saved!="true")throw new Exception("Campaign smoke test failed");
-#endif
         }
         Launcher.Log("PASS");
         BeginInvoke((Action)Close);

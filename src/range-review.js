@@ -4,6 +4,10 @@ export const REVIEW_SHOT=2.42
 export const REVIEW_X=51, REVIEW_Z=105, REVIEW_YAW=.34;
 export const TEXTURE_MODELS=Object.freeze([
   {action:'rangeTextures',label:'Мушкетёр',title:'Мушкетёр · 1640-е',button:'Текстуры мушкетёра',type:'musketeer'},
+  {action:'rangeM12',label:'М12 · Codex',title:'Мушкетёр М12',button:'Сравнить М12',type:'musketeer',variant:'m12',compareWith:'jerkin'},
+  {action:'rangeG11',label:'Гренадер · Г11',title:'Гренадер Г11',button:'Сравнить Г11',type:'musketeer',variant:'g11',compareWith:'grenadier'},
+  {action:'rangeE23',label:'Егерь · Е23',title:'Егерь Е23',button:'Сравнить Е23',type:'musketeer',variant:'e23',compareWith:'jaeger'},
+  {action:'rangeJerkin',label:'Мушкетёр · колет',title:'Мушкетёр · кожаный колет',button:'Текстуры мушкетёра в колете',type:'musketeer',variant:'jerkin'},
   {action:'rangeJaeger',label:'Егерь',button:'Текстуры егеря',type:'musketeer',variant:'jaeger'},
   {action:'rangeGrenadier',label:'Гренадер',button:'Текстуры гренадера',type:'musketeer',variant:'grenadier'},
   {action:'rangeVeteran',label:'Пикинёр',title:'Пикинёр · Ветеран',button:'Текстуры пикинёра',type:'pikeman',variant:'veteran'},
@@ -11,11 +15,32 @@ export const TEXTURE_MODELS=Object.freeze([
   {action:'rangeReiter',label:'Рейтар',button:'Текстуры рейтара',type:'rider',variant:'reiter'},
   {action:'rangeCuirassier',label:'Кирасир',button:'Текстуры кирасира',type:'rider',variant:'cuirassier'}
 ].map(Object.freeze))
+// A combat role survives reinforcement, promotion and save/load. Select its
+// uniform only when drawing. Texture pairs name both meshes explicitly.
+const uniforms={musketeer:'m12',grenadier:'g11',jaeger:'e23',veteran:'veteran'}
+export function infantryModel(unit,review){
+  const role=unit.type==='pikeman'?'veteran':unit.variant||'musketeer'
+  return review?.textures?role:uniforms[role]??role
+}
+export function infantryCapacities(fieldCapacity){
+  const capacities=Object.fromEntries(Object.values(uniforms).map(name=>[name,fieldCapacity||24]))
+  // Only the scenario range can open a texture comparison.
+  if(!fieldCapacity)for(const sample of TEXTURE_MODELS){
+    if(sample.type!=='rider')capacities[infantryModel(sample,{textures:true})]??=2
+  }
+  return capacities
+}
+
+// Ids in the line-up, and with them the gesture seeds of the drill, stay with the soldier and
+// not with his place in the row: the jerkin musketeer joined beside the musketeer without
+// moving the four soldiers already there off the poses their tests were tuned on.
+const LINEUP_SLOT={musketeer:3,jaeger:4,grenadier:5,veteran:6,jerkin:7};
 export const REVIEW_SAMPLES=Object.freeze([
   {label:'Крестьянин',type:'worker'},
   {label:'Мечник',type:'guard'},
   {label:'Лучник',type:'archer'},
-  ...TEXTURE_MODELS.filter(m=>m.type!=='rider').map(({label,type,variant})=>({label,type,variant,look:'next',painted:true}))
+  ...TEXTURE_MODELS.filter(m=>m.type!=='rider'&&!m.compareWith)
+    .map(({label,type,variant})=>({label,type,variant,look:'next',painted:true,slot:LINEUP_SLOT[variant??'musketeer']}))
 ].map(Object.freeze));
 
 const TEXTURE_PAIR=[
@@ -32,7 +57,12 @@ export function firingProfile({turn,mode,variant,textures,wide,detail}){
 export function makeReviewActors(review,compact=false,width=Infinity){
   const {time=0,mode='idle',wide=false,textures=false,variant,detail=false,team=0,turn=0}=review
   const selected=textures&&TEXTURE_MODELS.find(model=>model.variant===variant)
-  const samples=textures?TEXTURE_PAIR:REVIEW_SAMPLES;
+  // A model comparison uses both final textures. Keep the same pose seed
+  // and timeline as the original/painted pairs, even on the outdoor range.
+  const samples=selected?.compareWith?[
+    {...TEXTURE_PAIR[0],variant:selected.variant,painted:true,label:selected.label},
+    {...TEXTURE_PAIR[1],variant:selected.compareWith,label:TEXTURE_MODELS.find(m=>m.variant===selected.compareWith).label}
+  ]:textures?TEXTURE_PAIR:REVIEW_SAMPLES;
   const running=textures&&!wide&&mode==='run'
   const mounted=selected?.type==='rider'
   const mountedSpacing=turn%2?(detail?2.53:3.63):detail?1.77:2.23
@@ -60,7 +90,7 @@ export function makeReviewActors(review,compact=false,width=Infinity){
     const windup=!action?0:pike?(phase>=2.02&&cycle<.40?.40-cycle:0):Math.max(0,REVIEW_SHOT-phase);
     const cd=!action?0:pike?(phase>=2.02&&cycle>=.40?cycle-.40:0):phase>=REVIEW_SHOT?Math.max(0,MUSKET_RELOAD-(phase-REVIEW_SHOT)):0;
     const pistol=mounted&&variant==='reiter'
-    return {...o,type,look:mounted?undefined:o.look,variant:textures?variant:o.variant,id:(textures?-2700:-2600)-i,kind:'unit',team:textures?team:0,angle:heading,
+    return {...o,type,look:mounted?undefined:o.look,variant:textures?(o.variant??variant):o.variant,id:(textures?-2700:-2600)-(textures?i:o.slot??i),kind:'unit',team:textures?team:0,angle:heading,
       x:REVIEW_X+right*Math.cos(REVIEW_YAW)+row*Math.sin(REVIEW_YAW)+offset*Math.sin(heading),
       z:REVIEW_Z-right*Math.sin(REVIEW_YAW)+row*Math.cos(REVIEW_YAW)+offset*Math.cos(heading),
       radius:.46,review:true,highlight:textures?i===1:i===3,running,speed:running?4.2:marching?.83:0,

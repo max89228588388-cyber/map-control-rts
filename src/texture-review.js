@@ -21,16 +21,21 @@ export function createTextureReview(){
   const s=Math.sin(REVIEW_YAW),c=Math.cos(REVIEW_YAW)
   return {
     draw(view,review,dt){
-      const {ctx,renderer,next,jaeger,grenadier,veteran}=view,units=makeReviewActors(review)
-      const rigs={musketeer:next,jaeger,grenadier,veteran}
+      const {ctx,renderer,rigs}=view,units=makeReviewActors(review)
+      const {veteran}=rigs
       const mounted=units[0].type==='rider'
       const active=mounted?veteran:rigs[review.variant??'musketeer']
-      for(const rig of Object.values(rigs))if(rig!==active)rig.attach(view.scene)
+      const other=units[1].variant!==units[0].variant?rigs[units[1].variant]:null
+      for(const rig of Object.values(rigs))if(rig!==active&&rig!==other)rig.attach(view.scene)
       view.actors.attach(mounted?scene:view.scene)
       active.attach(scene)
       if(mounted){
         view.actors.sync(units,review.time,dt,floor)
         veteran.sync([],review.time,dt,floor,null,view.actors.armour)
+      }else if(other){
+        other.attach(scene)
+        active.sync([units[0]],review.time,dt,floor)
+        other.sync([units[1]],review.time,dt,floor)
       }else active.sync(units,review.time,dt,floor)
       const x=(units[0].x+units[1].x)/2,z=(units[0].z+units[1].z)/2
       const w=innerWidth,h=innerHeight,menu=document.getElementById('journal').getBoundingClientRect()

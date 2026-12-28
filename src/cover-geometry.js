@@ -44,6 +44,7 @@ export function buildingBetween(houses,a,b){
 }
 
 export function underCover(u){
+  if(u.fortId&&u.duty&&u.task!=='move')return !!u.fortReady
   const spot=u.rangeCover
   return !!spot&&u.task!=='move'&&spot.slot.protectedSlot!==false&&
     (!spot.group.cover.indoor||!!u.rangeRoom)

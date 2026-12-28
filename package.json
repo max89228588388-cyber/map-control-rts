@@ -1,19 +1,23 @@
 {
   "name": "map-control-rts",
-  "version": "1.0.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
-  "description": "Контроль карты — одиночная стратегия в реальном времени",
+  "description": "Пики и порох — стратегия в реальном времени с одиночным боем и дуэлью по локальной сети",
   "engines": {
     "node": "^22.12.0 || >=24.0.0"
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "node tools/build.mjs",
+    "build": "node tools/package.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --test --test-concurrency=3",
     "check:units": "node tools/check-units.mjs",
-    "offline": "npm run build && node tools/bot-desktop/pack.mjs dist"
+    "offline": "npm run build",
+    "duel:build": "node tools/package.mjs --duel",
+    "duel": "npm run duel:build && node \"output/Контроль карты/server.mjs\"",
+    "mac:build": "npm run duel:build && node tools/macos/build.mjs",
+    "mac:smoke": "npm run duel:build && node tools/macos/build.mjs --smoke"
   },
   "dependencies": {
     "three": "0.180.0"

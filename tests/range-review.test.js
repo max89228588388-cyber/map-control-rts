@@ -8,8 +8,8 @@ test('review shows only the current infantry alongside the three original roles 
   const snapshot=()=>range.units.map(u=>[u.id,u.type,u.x,u.z,u.look,u.variant])
   const before=snapshot()
   const lineup=makeReviewActors({time:0})
-  assert.deepEqual(lineup.map(u=>u.type),['worker','guard','archer','musketeer','musketeer','musketeer','pikeman'])
-  assert.deepEqual(lineup.slice(3).map(u=>u.variant),[undefined,'jaeger','grenadier','veteran'])
+  assert.deepEqual(lineup.map(u=>u.type),['worker','guard','archer','musketeer','musketeer','musketeer','musketeer','pikeman'])
+  assert.deepEqual(lineup.slice(3).map(u=>u.variant),[undefined,'jerkin','jaeger','grenadier','veteran'])
   assert.ok(lineup.slice(3).every(u=>u.look==='next'&&u.painted))
   assert.equal(range.units.filter(u=>u.variant==='veteran').length,16)
   assert.equal(lineup.filter(u=>u.highlight).length,1)
@@ -19,7 +19,7 @@ test('review shows only the current infantry alongside the three original roles 
 })
 
 test('running in the studio keeps both uniforms in step without a shot or attack',()=>{
-  for(const variant of [undefined,'jaeger','grenadier','veteran']){
+  for(const variant of [undefined,'jerkin','jaeger','grenadier','veteran']){
     const review={textures:true,variant,mode:'run',turn:1}
     const pair=makeReviewActors({...review,time:0})
     const later=makeReviewActors({...review,time:3})
@@ -47,7 +47,7 @@ test('wide view spaces labels out and the drills show marching, aim and reload',
   }
 })
 
-for(const variant of [undefined,'jaeger','grenadier','veteran'])test((variant??'musketeer')+' texture comparison keeps both regiments synchronized',()=>{
+for(const variant of [undefined,'jerkin','jaeger','grenadier','veteran'])test((variant??'musketeer')+' texture comparison keeps both regiments synchronized',()=>{
   for(const team of [0,1])for(const turn of [0,1,2,3])for(const time of [0,1,2.31,4,11.8]){
     for(const options of [{},{detail:true},{wide:true}]){
       const pair=makeReviewActors({textures:true,variant,mode:'drill',team,turn,time,...options},true,6)

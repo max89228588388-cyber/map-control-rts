@@ -1,12 +1,12 @@
 import {mark} from './range-hud.js'
 import {formationBar} from './formation-ui.js'
-import {JOBS,MAX_RANK,MAX_COMPANIES,companySize,isSupport,canColumn} from './control-rules.js'
+import {JOBS,MAX_RANK,MAX_COMPANIES,companySize,isSupport,usesSlot,canForm} from './control-rules.js'
 import {timecode} from './emblems.js'
 import {CONTROL_TILT,frontYaw} from './control-camera.js'
 
 const side=['Синие','Красные']
-const labels={...JOBS,fieldgun:{...JOBS.fieldgun,description:'Орудие с расчётом из трёх человек. Дальность 43 м.'},balloon:{name:'Шар',description:'Переместить воздушный шар этой армии.'}}
-const roles=['musketeer','pikeman','jaeger','grenadier','hussar','reiter','cuirassier','fieldgun','medic','evac','tow','balloon']
+const labels={...JOBS,fieldgun:{...JOBS.fieldgun,description:'Три 12-фунтовые пушки и девять пушкарей на готовом настиле. Ядро до 64 м. Для смены позиции добавьте буксир.'},balloon:{name:'Шар',description:'Переместить воздушный шар этой армии.'}}
+const roles=['musketeer','pikeman','jaeger','grenadier','hussar','reiter','cuirassier','fieldgun','medic','evac','tow','supply','balloon']
 const teams=()=>[{groups:{},numbered:new Set()},{groups:{},numbered:new Set()}]
 
 export function initPractice(s){
@@ -40,7 +40,8 @@ export function practiceCommand(s,key,value,abort){
     abort()
     s.track=null;s.ids=[];s.campPage=false
     ui.role=value
-    if(!canColumn(value)||(value!=='musketeer'&&ui.formation!=='column'))ui.formation='line'
+    if(!canForm(value,ui.formation)||value==='jaeger'&&ui.formation==='line')
+      ui.formation=value==='jaeger'?'skirmish':'line'
     if(!cancel)s.mode='placeSquad'
   }else if(key==='practiceRank')ui.rank=Number(value)
   else if(key==='practiceShape')ui.formation=value
@@ -98,9 +99,9 @@ export function practiceTools(s){
   const units=roles.map(role=>{
     const {name,description}=labels[role],support=isSupport(role)||role==='balloon'
     const size=support?'':companySize(role)
-    const full=!support&&count>=MAX_COMPANIES
+    const full=usesSlot(role)&&count>=MAX_COMPANIES
     return '<button class="practiceUnit" data-do="practicePick:'+role+'" aria-pressed="'+(pick===role)+'" '+
-      (full?'disabled ':'')+'title="'+(full?'Уберите один из боевых отрядов из расстановки':description)+'">'+mark(role,18)+
+      (full?'disabled ':'')+'title="'+(full?'Уберите один отряд пехоты или конницы':description)+'">'+mark(role,18)+
       '<span>'+name+'</span>'+(size?'<small>'+size+'</small>':'')+'</button>'
   }).join('')
   const rank=Array.from({length:MAX_RANK+1},(_,n)=>'<button data-do="practiceRank:'+n+'" aria-pressed="'+(n===p.rank)+'">'+n+'</button>').join('')

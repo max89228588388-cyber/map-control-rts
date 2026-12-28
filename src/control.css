@@ -3,7 +3,7 @@
   --tile:clamp(70px,5vw,78px);
   --tileH:clamp(43px,5.2vh,51px);
   --map:clamp(160px,min(17vw,26vh),244px);
-  --orders:calc(3*var(--tile) + 20px)
+  --orders:calc(4*var(--tile) + 23px)
 }
 .screenHint{position:fixed;z-index:100;top:12%;left:50%;transform:translateX(-50%);padding:14px 20px;width:max-content;max-width:90vw;text-align:center;pointer-events:none}
 #game.controlMode #tools button{min-width:32px}
@@ -12,6 +12,16 @@
 #game.controlMode #tools [data-do="alignFront"][aria-pressed=true]{background:#37587a;color:#ffe3a3}
 #game.controlMode #tools kbd{position:static;color:inherit}
 .controlMode #journal .rangeScenario{font:600 14px var(--body);gap:6px}
+.controlMode #journal .scoreBar{gap:4px;padding-inline:5px;font-variant-numeric:tabular-nums}
+.scoreBar .ours{color:#8bd0ff}
+.scoreBar .enemy{color:#ff9d85}
+.scoreBar .tickets{position:relative;min-width:32px;text-align:center;font-weight:750}
+.scoreBar .tickets.draining{background:#8a301d88;border-radius:3px;box-shadow:inset 0 -2px #e9904a}
+.scoreBar .tickets.draining::before{content:'↓';color:#ffda77}
+.scoreBar .scoreStar{display:flex;align-items:center}
+.scoreStar:not(.free) svg{fill:currentColor}
+.scoreStar.contested{color:#ffaf45}
+.scoreStar.free{color:#d5ba87}
 .controlMode .fieldBar{display:flex}
 .controlMode .cameraButton{padding:0 7px;gap:5px;border-left:1px solid #aa926a66;color:#e9d3a8;font-size:12px;min-width:62px}
 .controlMode .cameraButton[aria-expanded=true]{background:#37587a}
@@ -31,6 +41,13 @@
 #game.controlMode #resources .stock svg{width:19px}
 .controlMode #resources .stock small{display:block;font-weight:400;font-size:11px;color:#e8d7b7}
 .controlMode #resources .stock em{font:600 11px var(--body);color:#a8d793}
+.controlMode #resources .upkeepHint{display:none;position:absolute;top:calc(100% + 6px);left:0;pointer-events:none;
+  grid-template-columns:1fr auto auto;gap:5px 14px;padding:12px 15px;font:13px/1.4 var(--body);font-variant-numeric:tabular-nums}
+.controlMode #resources .stock:hover .upkeepHint{display:grid}
+.upkeepHint strong{grid-column:span 2;color:#ffda87}
+.upkeepHint b{text-align:right}
+.upkeepHint strong+b{color:#a8d793}
+.upkeepHint .upkeepFloor{grid-column:1/-1;border-top:1px solid #aa926a66;padding-top:6px;color:#e8d7b7}
 .controlMode #resources .low b{color:#ff9475}
 .controlMode #resources .stock:nth-child(2) svg{color:#c0deec}
 .controlMode #resources .stock:nth-child(3) svg{color:#cdcca7}
@@ -41,6 +58,12 @@
 .controlMode #flashes{top:calc(var(--gap) + 78px)}
 #game.controlMode #panel{padding:6px}
 .controlMode .controlSummary{width:calc(var(--orders) - 14px)}
+.controlMode #tip:has(.hireCost){width:min(264px,calc(100vw - 16px));padding:11px 13px;font:13px/1.35 var(--body)}
+.hireCost{display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;color:#ffe0a0;font:600 15px/1.15 var(--body);font-variant-numeric:tabular-nums}
+.hireCost span{display:inline-flex;align-items:center;gap:4px}
+.hireCost .shortage{color:#ff9982}
+.hireDesc{margin-top:8px;border-top:1px solid #ccac715e;padding-top:7px;color:#dae6ec}
+.controlMode #tip:has(.hireCost) p{font-size:12px}
 .controlMode .commandStatus{gap:6px;padding:0 3px 5px;margin-bottom:4px;min-height:38px}
 .controlMode .commandStatus strong,.controlMode .commandCount{font-size:15px}
 .controlMode .campRepair{margin-left:4px;font:11px var(--body);color:#e5d3a4}
@@ -56,8 +79,19 @@
 .controlMode .rankBonus span{white-space:nowrap}
 .controlMode progress{display:block;width:100%;height:5px;accent-color:#f6c777}
 .controlMode progress+br{display:none}
-.controlMode .commandGrid{gap:3px}
-.controlMode .formationBar{display:flex;gap:3px}
+.controlMode .commandGrid{gap:3px;grid-template-columns:repeat(4,var(--tile))}
+.controlMode .commandGrid>i{border:1px solid #758c9d30;background:#06111b45;border-radius:3px}
+.controlMode .woodStatus{display:flex;align-items:center;justify-content:space-between;gap:3px;flex-wrap:wrap;padding:3px 2px 6px;font:11px/14px var(--body);color:#f4dcaa;border-top:1px solid #a58b5944}
+.controlMode .woodStatus span{display:flex;align-items:center;gap:4px}
+.controlMode .woodStatus b{color:#f2c36d}
+.controlMode .orderTile:is(.chop,.stakes,.fleche,.dismantle)>svg{color:#edc687}
+.controlMode .orderTile.hold[aria-pressed=true]{border-color:#a3c8d6;background:#274866}
+.controlMode .orderTile.stakes small,.controlMode .orderTile.chop small{color:#ffdf91}
+.controlMode .formationBar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}
+.controlSummary .formationBar:has([data-grid="O"]){grid-template-columns:repeat(5,minmax(0,1fr))}
+.controlSummary .formationBar [data-grid="O"]{grid-column:5}
+.controlSummary .formationBar button[data-grid]{position:relative}
+.controlSummary .formationBar button[data-grid]::before{content:attr(data-grid);position:absolute;left:3px;top:2px;font:600 10px/1 var(--body);color:#ffdf9d}
 .controlSummary .formationBar{margin:0 0 4px}
 .controlSummary .formationBar button{display:grid;place-items:center;flex:1;height:29px;padding:0;color:#c6deed;background:linear-gradient(#283f52,#192c3b);border:1px solid #67829780;border-radius:3px}
 .controlMode .formationBar svg{pointer-events:none;stroke-width:1.9}
@@ -66,8 +100,6 @@
 .controlSummary .formationBar [data-queued]{position:relative}
 .controlSummary .formationBar [data-queued]::after{content:attr(data-queued);position:absolute;top:1px;right:1px;min-width:13px;padding:0 1px;border-radius:3px;background:#a5ead9;color:#102631;font:700 10px/13px system-ui}
 .controlSummary .formationBar button:is(:hover,:focus-visible){border-color:#f8d084;filter:brightness(1.25)}
-.controlMode .commandGrid:has(.retreat:last-child){grid-template-rows:var(--tileH) var(--tileH) 29px}
-.controlMode .orderTile.retreat:last-child{grid-column:1/-1;flex-direction:row;gap:6px}
 .controlMode .columnPenalty{color:#ffb89a;font-size:11px}
 .controlMode .commandGrid:has(small){grid-auto-rows:max(47px,var(--tileH))}
 .controlMode .commandGrid .orderTile{font:11px/13px var(--body);gap:1px}
@@ -95,34 +127,54 @@
 .rosterQuick,.rosterCards{display:flex;align-items:center;justify-content:center;gap:2px}
 .rosterQuick{width:calc(2*var(--card) + 2px);min-width:calc(2*var(--cardMin) + 2px)}
 .rosterGroup{
+  --cell:var(--card);
   display:flex;flex-direction:column;gap:3px;border-left:1px solid #ad95604d;padding-left:6px;
-  width:calc(var(--columns)*(var(--card) + 2px) + 5px);min-width:83px
+  width:calc(var(--columns)*(var(--cell) + 2px) + 5px);min-width:83px
 }
+.rosterGroup.compact{--cell:min(var(--card),62px)}
+.rosterGroup.dense{--cell:min(var(--card),49px)}
 .rosterTitle{
   text-align:center;font:600 10px/13px var(--body);letter-spacing:.055em;text-transform:uppercase;
   color:#f0ce91;background:linear-gradient(90deg,transparent,#c29a4e19,transparent)
 }
-.rosterCards{flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(var(--cardMin),1fr));align-content:start}
-.rosterCards:empty{display:flex}
+.rosterCards{flex:1;flex-wrap:wrap;align-content:center}
 .rosterGroup:has(.rosterCards:empty) .rosterTitle{color:#a79e8e;background:none}
 .rosterCards:empty::after{content:"";width:16px;height:1px;background:#ab9a774f}
 #game.controlMode #shortcuts .company{
   container-type:inline-size;flex:1 1 var(--cardMin);min-width:var(--cardMin);width:var(--card);max-width:76px;
   gap:1px;font-size:10.5px;height:49px;padding-bottom:3px
 }
-#game.controlMode #shortcuts .rosterCards .company{width:100%}
+/* Each section wraps independently. Even in a narrow window a new card
+   cannot push the support group outside the panel or behind the orders. */
+#game.controlMode #shortcuts .rosterCards .company{
+  flex:0 0 calc((100% + 2px)/var(--columns) - 2px);min-width:min(100%,32px)
+}
 #game.controlMode #shortcuts .company svg{width:19px;height:19px}
 #shortcuts .rosterCards .company>span:nth-child(2){font-size:min(10.5px,17cqw);letter-spacing:-.025em;white-space:nowrap}
 #game.controlMode #shortcuts .company strong{color:#ffcd75;min-height:10px;font-size:min(10px,18cqw);line-height:10px;white-space:nowrap}
 #game.controlMode #shortcuts .company b{font-size:11px;right:3px}
 #game.controlMode #shortcuts .company kbd{left:3px}
+#game.controlMode #shortcuts .compact .company{height:36px;gap:0}
+#game.controlMode #shortcuts .compact .company strong:empty,
+#shortcuts .compact .company:not(.cart)>span:nth-child(2),
+#shortcuts .dense .company>span:nth-child(2){display:none}
+#game.controlMode #shortcuts .dense .company{height:30px}
+#game.controlMode #shortcuts .dense .company .regiment svg{width:15px;height:15px}
 @container (max-width:47px){
   #shortcuts .rosterCards .company>span:nth-child(2){display:none}
-  #game.controlMode #shortcuts .company b,#game.controlMode #shortcuts .company kbd{top:1px;font-size:9px}
-  #game.controlMode #shortcuts .company svg{width:16px;height:16px;margin-top:5px}
+  #game.controlMode #shortcuts .company b,#game.controlMode #shortcuts .company kbd{top:1px;font-size:9px;z-index:1}
+  #game.controlMode #shortcuts .company b{right:1px}
+  #game.controlMode #shortcuts .company kbd{left:1px}
+  #game.controlMode #shortcuts .company .regiment svg{width:16px;height:16px}
 }
-@media(max-width:900px){
-  #game.controlMode #shortcuts:not(:empty){flex-wrap:wrap;gap:4px}
+@container (max-width:38px){
+  #game.controlMode #shortcuts .company:not(.cart) .regiment svg{width:13px;height:13px;margin-left:-3px}
+}
+@media(max-width:950px){
+  #game.controlMode #shortcuts:not(:empty){gap:4px}
+  .rosterQuick{flex-direction:column;min-width:var(--cardMin);width:var(--card)}
+  #game.controlMode #shortcuts .rosterQuick .company{flex:0 0 32px;width:100%}
+  #shortcuts .rosterQuick .company span{display:none}
   .rosterGroup{padding-left:4px;min-width:72px}
   .rosterTitle{font-size:9px;letter-spacing:0}
 }
@@ -155,11 +207,18 @@
   #game.controlMode #shortcuts .company{height:38px}
   #game.controlMode #shortcuts .company svg{width:18px}
 }
+@media(max-width:780px){
+  #game.controlMode #shortcuts:not(:empty){left:var(--gap);bottom:calc(var(--gap) + var(--map)*.875 + 6px);margin:0;max-width:calc(100% - var(--orders) - 3*var(--gap))}
+}
 @media(max-width:745px){
-  #game.controlMode #shortcuts:not(:empty){left:var(--gap);margin:0;max-width:calc(100% - var(--orders) - 3*var(--gap))}
   #game.controlMode #resources .stock svg{display:none}
   #game.controlMode #resources .stock{padding-inline:4px;font-size:12px}
   #game.controlMode .orderTile{font-size:10px}
+}
+@media(max-width:620px){
+  #game.controlMode #shortcuts:not(:empty){flex-wrap:wrap}
+  .rosterGroup{flex:1 1 40%}
+  .rosterQuick{flex-direction:row;flex-basis:100%}
 }
 @media(max-height:550px){
   #game.controlMode{--tileH:39px;--map:136px}
@@ -174,7 +233,7 @@
 .battleEnd .btn{min-height:42px;font-size:18px}
 #game.controlMode.controlMap #tip{display:none}
 #game.controlMode.controlMap #mapframe{z-index:4;left:50%;top:51%;bottom:auto;transform:translate(-50%,-50%);width:min(88vw,87vh);height:min(77vw,76.125vh);box-shadow:0 0 0 150vmax #07111a99,inset 0 0 0 3px #997a4d}
-#game.controlMode.controlMap #mapframe:after{content:"ЛКМ · перейти    ПКМ · приказ    Shift + ПКМ · в очередь    T · поворот    Tab · свернуть";position:absolute;bottom:-31px;left:50%;transform:translateX(-50%);padding:6px 14px;background:#091927;white-space:pre;color:#f7dca3;font-size:clamp(9px,1.45vw,13px)}
+#game.controlMode.controlMap #mapframe:after{content:"ЛКМ · перейти    ПКМ · приказ    Shift + ПКМ · в очередь    K · поворот    Tab · свернуть";position:absolute;bottom:-31px;left:50%;transform:translateX(-50%);padding:6px 14px;background:#091927;white-space:pre;color:#f7dca3;font-size:clamp(9px,1.45vw,13px)}
 .controlMode .fieldIntel{color:#a5d7ea;font-size:10.5px}
 .controlMode .orderTile.rush[aria-pressed=true]{background:linear-gradient(#416689,#203952);color:#ffe1a0;border-color:#e0b65f;opacity:1;filter:none}
 .controlMode .orderTile.rush svg{color:#ffc165}
@@ -183,3 +242,26 @@
 .controlMode .escortDetail b svg{color:#96e2d4}
 #game.controlMode #shortcuts .company strong svg{width:12px;height:12px;vertical-align:middle;color:#96e2d4}
 .controlMode .mixedGrenade{color:#ffdf94;margin-left:10px;text-decoration:underline}
+
+.controlMode .fortIntel{margin-bottom:4px;line-height:15px;color:#f6d699}
+.controlMode .fortIntel progress{width:100%}
+.controlMode .rounds{color:#b8ddd9;font-variant-numeric:tabular-nums}
+.controlMode .rounds.low,#game.controlMode #shortcuts .company.lowRounds strong{color:#ffac69}
+#game.controlMode #shortcuts .company.lowRounds{box-shadow:inset 0 0 0 1px #cc743a}
+.controlMode .commandGrid .orderTile[data-state]>*{pointer-events:none}
+.controlMode .commandGrid .orderTile[data-state=ready]{border-color:#c4aa69}
+.controlMode .commandGrid .orderTile[data-state=blocked]{opacity:.65;filter:saturate(.45);border-color:#536171}
+.controlMode .commandGrid .orderTile[data-state=blocked]:has(.shortage){opacity:.85;filter:none;color:#aab5be}
+.controlMode .commandGrid .orderTile:is([data-state=pending],[data-state=delayed],[data-state=armed]){opacity:1;filter:none}
+.controlMode .commandGrid .orderTile[data-state=pending] small{color:#9bd9ff}
+.controlMode .commandGrid .orderTile[data-state=armed] small{color:#ffe19a}
+.controlMode .commandGrid .orderTile[data-state=delayed] small,.controlMode .orderTile small.shortage{color:#ffa18c}
+.controlMode .commandGrid .orderTile:is(.grape,.hook) span{font-size:10px;letter-spacing:-.3px}
+.controlMode .orderTile:is(.grape,.hook) svg{color:#eec687}
+
+.controlMode .pieceLine{display:grid;grid-template-columns:15px 25px 1fr 59px auto;align-items:baseline;line-height:16px;font-size:10px;font-variant-numeric:tabular-nums;cursor:help}
+.controlMode .pieceLine em{font:9px/1 system-ui;color:#e5bf71;white-space:nowrap}
+.controlMode .gunMarks{display:flex;align-items:center;gap:5px;min-height:19px;color:#b3c9d6}
+.controlMode .gunMarks button{height:18px;min-width:25px;padding:0 6px;border:1px solid #ab8a51;border-radius:3px;background:#382f20;color:#f7d587;font:11px var(--body);cursor:pointer}
+.controlMode .gunMarks button:hover{background:#69532e;color:#fff}
+.controlMode .pieceLine small{font:inherit;color:#9babb5}

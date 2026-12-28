@@ -13,7 +13,7 @@ import {occupant} from '../src/control-shelters.js'
 import {frame} from '../tools/duel-rooms.mjs'
 import {applyFrame} from '../src/duel-client.js'
 
-const make=()=>new ControlGame({bots:[false,false],random:()=>0})
+const make=()=>new ControlGame({bots:[false,false],random:()=>0,startingSupply:false})
 const run=(g,t)=>{for(let i=0;i<t*30;i++)g.tick(1/30)}
 const command=(g,a,cmd)=>g.command(a[0].team,{ids:[a[0].id],...cmd})
 const occupy=(g,a,b)=>command(g,a,{action:'order',mode:'auto',x:b.x,z:b.z,cover:b.id})
@@ -121,7 +121,8 @@ test('the opposing player can assault a garrison at the wall and use the empty h
   assert.equal(occupy(g,pikemen,b),'')
   assert.ok(pikemen.some(u=>u.rangeAttack))
   run(g,26)
-  assert.ok(a.every(u=>u.hp<=0))
+  assert.ok(a.every(u=>u.hp<=0||!u.rangeRoom))
+  assert.ok(!occupant(g,b,0))
   assert.ok(g.wounded.every(u=>g.nav.free(u.x,u.z)))
   assert.equal(occupy(g,pikemen,b),'')
   run(g,20)
@@ -155,7 +156,7 @@ test('only the covered men kneel, take reduced damage and display the shield at 
     assert.equal(g.lane(t,m).multiplier,safe?b.protection:1)
     const hp=m.hp
     g.strike(t,m);g.resolveBullet(g.inFlight.pop())
-    assert.equal(hp-m.hp,safe?10:25)
+    assert.equal(hp-m.hp,safe?Math.round(t.damage*b.protection):t.damage)
   }
   const client=make()
   applyFrame(client,JSON.parse(JSON.stringify({...frame(g,0),events:[]})),0)

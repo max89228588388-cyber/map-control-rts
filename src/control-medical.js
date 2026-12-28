@@ -1,13 +1,17 @@
-import {bearing,centre,distance,inGunArc,isMelee,offset,reachFrom} from './range-tactics.js'
+import {bearing,centre,distance,inGunArc,isMelee,offset} from './range-tactics.js'
 import {replacement,JOBS} from './control-rules.js'
 
 export const MEDIC_RADIUS=10, CART_CAPACITY=6, RECOVERY=24, LOAD_TIME=1.2
+// Follow the actual men, even if they crawl away from the selection.
+export function rescuePatients(g,team,order){
+  return order.patients.map(id=>g.get(id)).filter(w=>w?.wounded&&w.team===team&&w.hp>0)
+}
 export function hospital(camp){
   const p=offset(camp,camp.gateAngle,-7.5,-1.2)
   return {...p,angle:camp.gateAngle,kind:'hospital',team:camp.team,radius:2.45,
     entrance:offset(p,camp.gateAngle,0,4.85),beds:[],reserve:[],lost:[]}
 }
-export const restoredRank=c=>Math.max(0,c.rank-2)
+export const restoredRank=c=>c.role==='fieldgun'?0:Math.max(0,c.rank-2)
 
 // Keep the identity of a disbanded company only as long as at least one
 // of its men is still recoverable. It has no upkeep, orders or map presence.
@@ -25,7 +29,7 @@ export function archiveCompanies(g,live){
     if(ward)ward.escortBy=null
     if(g.camps[c.team].hp&&survivors.has(key)){
       const {team,role,rank,readyAt}=c
-      g.hospitals[team].lost.push({key,team,role,rank,readyAt,grenadeAt:g.grenadeReadyAt.get(key)})
+      g.hospitals[team].lost.push({key,team,role,rank,readyAt,heavy:c.heavy,grenadeAt:g.grenadeReadyAt.get(key)})
     }
     g.companies.delete(key)
     g.grenadeReadyAt.delete(key)
@@ -49,7 +53,7 @@ export function reinforcement(g,c,vacancies){
   for(const u of g.units)if(u.team===c.team&&u.support==='evac'&&u.hp>0&&u.cargo)
     riding+=u.passengers.filter(ours).length
   const waiting=!patient&&vacancies>0&&vacancies<=treating+riding
-  return {patient,ready:ready.length,treating,riding,waiting,cost:patient||waiting?{}:replacement(c.role)}
+  return {patient,ready:ready.length,treating,riding,waiting,cost:patient||waiting?{}:replacement(c.role,c.heavy)}
 }
 
 // Wounded men leave the roster and have a new identity. The old id must
@@ -65,6 +69,7 @@ export function incapacitate(g,u,source){
     patient:{squad:u.rangeSquad,soldier:u.soldierId},
     hp:12,maxHp:12,radius:.46,angle:a,anim:'idle',task:'move',goalX:p.x,goalZ:p.z,marchSpeed:1.04,
     cd:0,windup:0,woundedAt:g.time})
+  w.rangeSquad='wounded:'+w.id
   g.wounded.push(w)
   g.event('hit',u,{team:source.team,entityType:source.type,amount:u.hp})
   u.incapacitated=true;u.lastCombat=g.time;u.hp=0
@@ -88,22 +93,33 @@ export function medicalTick(g,dt){
     }
   }
   for(const w of g.wounded){
-    if(w.hp<=0||w.task!=='move')continue
-    if(g.time-w.woundedAt>9||g.approach(w,w.goalX,w.goalZ,0,dt)){
-      w.rangeDeadAt=g.time;w.task='idle';w.anim='idle';w.speed=0;w.path=null
+    if(w.hp<=0)continue
+    if(w.task==='evac'){
+      const cart=g.get(w.helpedBy)
+      if(cart?.hp&&cart.jobId===w.id&&cart.orderly?.leading)continue
+      // A cancelled pickup or a destroyed wagon leaves the patient here.
+      w.helpedBy=null
+    }else{
+      if(w.task!=='move')continue
+      if(g.time-w.woundedAt<=9&&!g.approach(w,w.goalX,w.goalZ,0,dt))continue
     }
+    w.rangeDeadAt=g.time;w.task='idle';w.anim='idle';w.speed=0;w.path=null
   }
 }
 
 export function lastResort(g,u){
-  if(u.task!=='idle'||u.silent&&!isMelee(u)||u.support||u.towedBy)return null
+  if(u.task!=='idle'||u.cd>0||u.silent&&!isMelee(u)||u.support||u.towedBy)return null
   let closest=null,d=Infinity
   for(const w of g.wounded){
     if(w.team===u.team||w.hp<=0||u.crew&&!inGunArc(u,w))continue
     const r=distance(u,w)
-    if(u.type==='musketeer'&&u.formation!=='square'&&u.rangeFacing!=null&&r>4&&Math.cos(bearing(u,w)-u.rangeFacing)<0)continue
+    if(isMelee(u)&&!g.nav.line(u.x,u.z,w.x,w.z))continue
+    // Reserve one automatic shot through windup and flight. Explicit
+    // attack orders don't use this fallback and always take precedence.
+    if(w.assignedTo!==u.id&&w.assignedUntil>g.time&&g.get(w.assignedTo)?.hp)continue
     if(r<d&&g.canHit(u,w)){closest=w;d=r}
   }
+  if(closest){closest.assignedTo=u.id;closest.assignedUntil=g.time+1.1}
   return closest
 }
 
@@ -156,14 +172,20 @@ export function medics(g,cart,dt){
 
 // An automatic ambulance must stay in a corridor from HQ to a friendly
 // fighting company. A unit on one flank cannot open the other flank.
-export function rearArea(g,team){
+export function rearArea(g,team,acrossFront=false){
   const home=g.camps[team]
-  const fronts=g.army(team).filter(a=>!a[0].retreating&&!a[0].towedBy&&a[0].type!=='gunner').map(a=>{
+  const fronts=acrossFront?[]:g.army(team).filter(a=>!a[0].retreating&&!a[0].towedBy&&a[0].type!=='gunner').map(a=>{
     const p=centre(a),d=distance(home,p)||1
     return {dx:(p.x-home.x)/d,dz:(p.z-home.z)/d,d}
   })
-  const threats=g.units.filter(t=>t.team===1-team&&t.hp>0&&t.type!=='gunner'&&!t.parentId&&!t.support&&!t.abandoned&&!t.towedBy&&g.canSee(team,t))
+  const threats=g.units.filter(t=>t.team===1-team&&t.hp>0&&t.type!=='gunner'&&!t.parentId&&!t.support&&!t.abandoned&&!t.towedBy&&
+    !(acrossFront&&t.retreating)&&g.canSee(team,t))
+  // Manual collections can get close enough to be fired on by camp guards,
+  // who are stored on their redoubt rather than in the mobile army.
+  if(acrossFront)for(const b of g.redoubts)if(b.team!==team&&b.hp&&g.canSee(team,b))
+    threats.push(...b.guards.filter(u=>u.hp>0))
   function behind(p){
+    if(acrossFront)return true
     const x=p.x-home.x,z=p.z-home.z
     if(x*x+z*z<=12*12&&x*Math.sin(home.gateAngle)+z*Math.cos(home.gateAngle)<=6.1)return true
     return fronts.some(f=>{
@@ -171,12 +193,13 @@ export function rearArea(g,team){
       return along>=0&&along<=f.d-2&&Math.abs(x*f.dz-z*f.dx)<=Math.min(23,12+along*.15)
     })
   }
-  function danger(p){
+  function danger(p,checkGunArc=false){
     return threats.some(t=>{
+      if(checkGunArc&&t.battery&&!inGunArc(t,p))return false
       const r=distance(t,p)
-      if(r>52)return false
+      if(r>Math.max(52,t.range+9))return false
       if(isMelee(t))return r<10
-      return r<=reachFrom(g.map,t,t,p)+2.6&&!g.lane(t,p).blocked
+      return r<=g.combatReach(t,p)+2.6&&!g.lane(t,p).blocked
     })
   }
   return {behind,danger,threats}
@@ -186,7 +209,7 @@ export function safeRoute(g,cart,p,zone,returning=false){
   // Orderlies can cross between friendly flanks. Evacuation additionally
   // requires the entire route to stay behind the front.
   if(zone.danger(p)||zone.behind&&!returning&&!zone.behind(p))return false
-  const route=g.nav.path(cart,p.x,p.z)
+  const route=g.navigation(cart).path(cart,p.x,p.z)
   if(!route)return false
   // A retreat can start on the wrong side of a collapsing front. Once
   // inside friendly lines the route must stay there all the way home.
@@ -209,11 +232,11 @@ export function safeRoute(g,cart,p,zone,returning=false){
 // its firing line, or flee away from contact before trying the hospital again.
 export function retreatPoint(g,cart,home,zone){
   if(safeRoute(g,cart,home,zone,true))return home
-  const a=bearing(cart,home),d=Math.min(13,distance(cart,home))
+  const a=bearing(cart,home),d=Math.min(13,distance(cart,home)),nav=g.navigation(cart)
   let best=null,score=-Infinity
   for(let i=0;i<16;i++){
     const p=offset(cart,a+i*Math.PI/8,0,d)
-    if(!g.nav.free(p.x,p.z)||!g.nav.line(cart.x,cart.z,p.x,p.z))continue
+    if(!nav.free(p.x,p.z)||!nav.line(cart.x,cart.z,p.x,p.z))continue
     if(!zone.behind(p)&&(zone.behind(cart)||distance(p,home)>distance(cart,home)))continue
     const clear=safeRoute(g,cart,p,zone,true)
     const gain=Math.min(52,...zone.threats.map(t=>distance(t,p)))-Math.min(52,...zone.threats.map(t=>distance(t,cart)))

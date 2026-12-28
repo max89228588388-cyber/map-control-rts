@@ -26,7 +26,7 @@ test('one attack order eliminates the entire entrenched squad and distributes ta
   const g=new CombatRange('hill',()=>.97,'pikeman')
   const pikes=g.units.filter(u=>u.type==='pikeman'),reds=g.units.filter(u=>u.team)
   const first=reds[0]
-  g.units.find(u=>u.type==='fieldgun').cd=1000
+  for(const gun of g.guns)gun.cd=1000
   g.order(pikes.map(u=>u.id),first.x,first.z,first.id)
   assert.ok(pikes.every(u=>u.rangeAttack?.members.length===8))
   assert.ok(new Set(pikes.map(u=>u.targetId)).size>=3)

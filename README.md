@@ -1,55 +1,52 @@
-# Контроль карты
+# Пики и порох
 
-Командуйте пехотой, конницей и артиллерией в бою против бота. Захватывайте точки снабжения, защищайте свой лагерь и уничтожьте вражеский штаб и остатки армии.
+Стратегия в реальном времени для одного или двух игроков. Командуйте пехотой, конницей и артиллерией, укрепляйте позиции и снабжайте отряды. Для победы удерживайте обе звезды до обнуления очков соперника или уничтожьте его штаб и армию.
 
-**[Играть в браузере без установки](https://reduty-rts.burblingfrost16.chatgpt.site/)** · [Последний выпуск](https://github.com/max89228588388-cyber/map-control-rts/releases/latest)
-
-[Изучить код](src/) · [Скачать проект целиком](https://github.com/max89228588388-cyber/map-control-rts/archive/refs/heads/main.zip) · [Навык создания юнитов для Codex](.agents/skills/venets-units/SKILL.md)
+**[Скачать последний выпуск](https://github.com/max89228588388-cyber/map-control-rts/releases/latest)** · [Как играть](docs/control.md) · [Исходники ZIP](https://github.com/max89228588388-cyber/map-control-rts/archive/refs/heads/main.zip) · [Навык создания юнитов](.agents/skills/venets-units/SKILL.md)
 
 ## Скачать игру
 
-| Платформа | Скачать | Как запустить |
-| --- | --- | --- |
-| Windows 10 и 11 · x64 | [**EXE · 33 МБ**](https://github.com/max89228588388-cyber/map-control-rts/releases/latest/download/MapControl-Windows-x64.exe) | Запустите файл. Нужны .NET Framework 4.8 и Microsoft Edge WebView2 Runtime. |
-| macOS 14 и новее · Apple Silicon и Intel | [**ZIP · 33 МБ**](https://github.com/max89228588388-cyber/map-control-rts/releases/latest/download/MapControl-macOS-universal.zip) | Распакуйте архив и перетащите «Контроль карты» в «Программы». |
-
-Обе версии работают без интернета. Для управления нужны мышь и клавиатура. В этом выпуске доступен одиночный бой с ботом.
+| Платформа | Запуск |
+| --- | --- |
+| [Windows 10 и 11, x64](https://github.com/max89228588388-cyber/map-control-rts/releases/latest/download/MapControl-Windows-x64.exe) | Запустите EXE. Для игры с ботом нужны Edge WebView2 и .NET Framework 4.8. |
+| [macOS 14 и новее, Apple Silicon и Intel](https://github.com/max89228588388-cyber/map-control-rts/releases/latest/download/MapControl-macOS-universal.zip) | Распакуйте ZIP, перенесите «Пики и порох» в «Программы» и откройте. |
+| [Версия для браузера и локальной сети](https://github.com/max89228588388-cyber/map-control-rts/releases/latest/download/MapControl-Portable-LAN.zip) | Распакуйте ZIP. Откройте «Контроль карты.html» в Chrome или Edge. В одиночном режиме подключение к сети не требуется. |
 
 У приложений пока нет подписи доверенного издателя. При первом запуске система может показать предупреждение. [Контрольные суммы SHA-256](https://github.com/max89228588388-cyber/map-control-rts/releases/latest/download/SHA256SUMS.txt) помогут проверить скачанные файлы.
 
-![Карта на старте боя. Отряд мушкетёров вышел из штаба.](battle.png)
+![Позиция артиллерийской батареи и сектор обстрела на карте](battle.jpg)
 
 ## Первый бой
 
-1. Нажмите **«Бой с ботом»**. Время остановлено, штаб уже выбран.
-2. Нажмите **Q**, чтобы заказать мушкетёров, и **A**, чтобы заказать пикенёров. **Пробел** запускает бой и ставит его на паузу.
-3. Выберите отряд левой кнопкой мыши и нажмите правой на точку снабжения. Удерживайте **Shift**, чтобы отдать несколько приказов подряд.
-4. Для охраны выберите пикенёров, нажмите **A** и укажите своих стрелков. Чтобы снять охрану, снова нажмите **A**.
+1. Выберите «Контроль карты · 1 на 1» → «Против бота». Вы играете за синих. Бой начинается на паузе.
+2. В штабе наймите пехоту. Нажмите **Пробел**, чтобы начать бой. Левой кнопкой выберите отряд, правой отправьте его на точку. Удерживайте **Shift**, чтобы задать очередь приказов.
+3. **H** открывает штаб. **R** отправляет отряд на пополнение. **T** строит походную колонну. Перед боем смените строй.
+4. На старте у вас есть батарея из трёх 12-фунтовых пушек, буксир и снабжение. После перевозки выберите буксир с пушками, нажмите **Z** и протяните мышью от позиции в сторону стрельбы. Дайте пушкарям время подготовить площадку.
 
-**Z** отправляет отряд в лагерь на пополнение. **H** выбирает штаб. Полный экран включается клавишей **F11** в Windows и сочетанием **⌥ Return** на Mac.
+Практиковаться с любым составом армии можно в режиме «Свободный полигон». [Подробное руководство](docs/control.md) описывает построения, редуты, снабжение, эвакуацию и артиллерию.
 
+## Дуэль по локальной сети
 
-[Подробные правила боя, команды и горячие клавиши](docs/control.md)
+Оба компьютера должны быть в одной доверенной сети. На Mac в игровом приложении выберите «Контроль карты · 1 на 1» → «Создать сетевой бой». Передайте второму игроку адрес и код. Он может открыть адрес в браузере и ввести код.
+
+На Windows используйте [архив для локальной сети](https://github.com/max89228588388-cyber/map-control-rts/releases/latest/download/MapControl-Portable-LAN.zip). На компьютере ведущего установите Node.js 22 или 24 и запустите «Сетевая игра.cmd» на Windows или «Сетевая игра.command» на Mac. Оставьте окно сервера открытым. Ведущий открывает в браузере http://127.0.0.1:5180 и создаёт бой. Второй игрок открывает адрес сети из окна сервера, вводит шестизначный код и нажимает «Вступить».
 
 ## Запуск из исходников
 
-В папке [src](src/) находятся игровой код и интерфейс. В [art](art/) лежат модели, анимации, текстуры и звуки. Репозиторий содержит всё необходимое для сборки одиночного боя с ботом из выпуска 1.0.0.
-
-Скачайте [ZIP с исходниками](https://github.com/max89228588388-cyber/map-control-rts/archive/refs/heads/main.zip) и распакуйте его или клонируйте репозиторий. Установите Node.js 22.12 или новее в ветке 22 либо Node.js 24. Из корня проекта выполните
+Установите Node.js версии 22.12 или новее в ветке 22 либо Node.js 24. Выполните в корне проекта
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Откройте адрес, который напечатает Vite. Обычно это [127.0.0.1:5173](http://127.0.0.1:5173/). Для первого запуска нужны интернет для установки зависимостей и браузер с аппаратным ускорением.
+Откройте [локальную игру](http://127.0.0.1:5178/). Для проверки игровой логики выполните `npm test`, для проверки анимаций — `npm run check:units`.
 
 | Команда | Результат |
 | --- | --- |
-| `npm test` | Тесты симуляции, бота, интерфейса, моделей и звуков |
-| `npm run check:units` | Проверка хвата, поз с оружием и контакта всех четырёх моделей пехоты с землёй |
-| `npm run build` | Статический сайт в `dist/`. Для просмотра запустите `npm run preview` |
-| `npm run offline` | Автономный файл `output/desktop-release/stage/index.html`, который можно открыть двойным щелчком |
+| `npm run build` | Автономная игра в одном файле `dist/index.html` |
+| `npm run duel:build` | Игра с сервером и инструкциями в `output/Контроль карты/` |
+| `npm run duel` | Сборка и запуск локального сервера |
 
 ## Создание юнитов
 
@@ -61,18 +58,15 @@ npm run dev
 
 > $venets-units Покажи, как изменить форму шляпы мушкетёра. Собери пробную модель в output, сравни её с исходной на стенде и проверь, что поля шляпы не закрывают прицел.
 
-Если нужен [только архив навыка](https://github.com/max89228588388-cyber/map-control-rts/releases/download/v1.0.0/venets-units.zip), распакуйте папку `venets-units` в `.agents/skills/` этого проекта. Сценарии используют файлы из `src/` и `art/`.
+Если нужен [только архив навыка](https://github.com/max89228588388-cyber/map-control-rts/releases/latest/download/venets-units.zip), распакуйте папку `venets-units` в `.agents/skills/` этого проекта. Сценарии используют файлы из `src/` и `art/`.
 
-Чтобы посмотреть готовые позы без Blender и Codex, запустите `npm run dev` и откройте [стенд мушкетёра](http://127.0.0.1:5173/.agents/skills/venets-units/scripts/soldier-poses.html?unit=musketeer&poses=carry,aim,load,ramrod&span=4.6&pitch=.2&face=-.4) или [стенд пикенёра](http://127.0.0.1:5173/.agents/skills/venets-units/scripts/soldier-poses.html?unit=veteran&poses=carry,walk,aim,thrust&span=5&face=-.8). Если Vite выбрал другой порт, поменяйте его в ссылке. Экспорт пехоты проверен в Blender 5.2. Для повторной сборки детализированных атласов нужен Google Chrome.
+Чтобы посмотреть готовые позы без Blender и Codex, запустите `npm run dev` и откройте [стенд мушкетёра](http://127.0.0.1:5178/.agents/skills/venets-units/scripts/soldier-poses.html?unit=musketeer&poses=carry,aim,load,ramrod&span=4.6&pitch=.2&face=-.4) или [стенд пикенёра](http://127.0.0.1:5178/.agents/skills/venets-units/scripts/soldier-poses.html?unit=veteran&poses=carry,walk,aim,thrust&span=5&face=-.8). Экспорт пехоты проверен в Blender 5.2. Для повторной сборки детализированных атласов нужен Google Chrome.
 
 ## Сборка приложений
 
-Сначала выполните `npm ci` и `npm run offline`. Сценарии в [tools/bot-desktop](tools/bot-desktop/) используют Python 3 и системные утилиты macOS. Установите инструменты разработчика Xcode с компилятором Swift.
-
-- Для универсальной версии macOS выполните `python3 tools/bot-desktop/build.py mac`.
-- Для Windows x64 на Mac с Apple Silicon выполните `python3 tools/bot-desktop/toolchain.py`, затем `python3 tools/bot-desktop/build.py windows`. Первый сценарий загружает инструменты Microsoft и проверяет контрольные суммы.
-
-Готовые файлы появятся в `output/desktop-release/release/`.
+- На Windows выполните `npm run build` и запустите `tools/desktop/build.ps1` в PowerShell. Сценарий соберёт «Пики и порох.exe» и проверит контрольную сумму загруженного SDK WebView2.
+- На Mac с Apple Silicon и инструментами разработчика Xcode выполните `npm run mac:build`. Для сборки потребуется официальный дистрибутив Node.js arm64 с файлом LICENSE.
+- Для выпусков под обе платформы на Mac нужны Python 3 и инструменты Xcode. Сначала выполните `npm run duel:build`. Затем выполните `python3 tools/bot-desktop/build.py mac` для универсального приложения. Для Windows x64 на Apple Silicon выполните `python3 tools/bot-desktop/toolchain.py`, затем `python3 tools/bot-desktop/build.py windows`. Готовые файлы будут в `output/desktop-release/release/`.
 
 ## Использованные материалы
 

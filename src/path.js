@@ -31,16 +31,22 @@ export class Navigation {
     }
   }
 
-  rebuild(buildings, nodes) {
+  rebuild(buildings, nodes, overlay) {
     this.rev++
     this.occupied.set(this.terrain)
     for (const b of buildings) this.mark(b)
     for (const b of nodes) this.mark(b)
+    overlay?.()
     this.labelRegions()
   }
 
   // Share only the scratch space of synchronous A* searches. The two
   // overlays have independent walkability and connected components.
+  overlay(){
+    return Object.assign(Object.create(Navigation.prototype),this,{
+      occupied:this.occupied.slice(),region:new Int32Array(this.region.length)
+    })
+  }
   forRiders(trees,canopyRadius){
     const {w,occupied}=this
     const nav=Object.assign(Object.create(Navigation.prototype),this,{
@@ -193,6 +199,13 @@ export class Navigation {
   }
 
   path(from, x, z, reach = 0) {
+    if(from.towing&&this.tracks?.haul&&!reach)return this.tracks.haul(this,from,{x,z})
+    const plain=this.shortest(from,x,z,reach)
+    if(!this.tracks||!plain?.length||reach||!from.support)return plain
+    return this.tracks.choose(this,from,plain)??plain
+  }
+
+  shortest(from, x, z, reach = 0) {
     const {w, occupied, g, f, previous, index, directions} = this
     const start = this.cell(from.x, from.z)
     if (start < 0 || occupied[start]) return null

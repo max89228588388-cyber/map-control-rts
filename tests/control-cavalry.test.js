@@ -2,17 +2,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {ControlGame} from '../src/control.js'
 import {controlBot} from '../src/control-bot.js'
+import {loadCompany} from '../src/control-supply.js'
 import {CAVALRY,CAVALRY_SIZE,CAVALRY_UNLOCK,COMPANY_SIZE,MAX_COMPANIES,RUSH_COOLDOWN,companySize,replacement} from '../src/control-rules.js'
 import {rng} from '../src/map.js'
 import {deployment,isMelee} from '../src/range-tactics.js'
 import {applyFrame} from '../src/duel-client.js'
 import {frame} from '../tools/duel-rooms.mjs'
 
-const make=(random=rng(42))=>new ControlGame({bots:[false,false],random})
+const make=(random=rng(42))=>new ControlGame({startingSupply:false,bots:[false,false],random})
 function run(g,t){
   for(let i=0;i<Math.round(t*30);i++){g.tick(1/30);g.events.length=0}
 }
 function position(g,group,x,z,angle=0){
+  if(group[0].formation==='column')g.form(group,null,false)
   for(const u of group){g.clearOrder(u);u.angle=u.rangeFacing=angle}
   for(const p of deployment(g,group,x,z,angle)){
     const m=g.get(p.id)
@@ -27,13 +29,13 @@ test('both armies need five minutes and ten mounts even with early horse depots'
   assert.equal(posts.length,2)
   const initial={...g.stock[0]}
   assert.equal(initial.horses,5)
-  assert.equal(g.rates(0).horses,1)
+  assert.equal(g.rates(0).horses,.5)
   posts[0].owner=1
-  assert.equal(g.rates(1).horses,1.5)
+  assert.equal(g.rates(1).horses,.75)
   posts[0].contested=true
-  assert.equal(g.rates(1).horses,1)
+  assert.equal(g.rates(1).horses,.5)
   posts[0].contested=false
-  for(const [role,n] of [['medic',1],['evac',2],['tow',2]]){
+  for(const [role,n] of [['medic',1],['evac',2],['tow',4]]){
     assert.equal(g.recruit(0,role),'')
     assert.equal(g.stock[0].horses,initial.horses-n)
     g.cancelRecruit(0)
@@ -42,6 +44,9 @@ test('both armies need five minutes and ten mounts even with early horse depots'
   run(g,CAVALRY_UNLOCK-1)
   for(const role of Object.keys(CAVALRY))assert.match(g.recruit(1,role),/5:00/)
   run(g,1)
+  assert.ok(Math.abs(g.stock[0].horses-7.5)<1e-6)
+  assert.match(g.recruit(0,'reiter'),/Лошади/)
+  run(g,500)
   assert.ok(Math.abs(g.stock[0].horses-10)<1e-6)
   const before={...g.stock[0]}
   assert.equal(g.recruit(0,'medic'),'')
@@ -58,8 +63,8 @@ test('both armies need five minutes and ten mounts even with early horse depots'
   assert.ok(g.army(0)[0].every(u=>u.type==='rider'&&u.variant==='reiter'))
   assert.equal(g.slotsUsed(0),1)
   assert.equal(g.recruit(1,'cuirassier'),'')
-  assert.equal(g.rates(1).horses,1.1)
-  assert.ok(Math.abs(g.stock[1].horses-(2.5+1.1*20/60))<1e-6)
+  assert.equal(g.rates(1).horses,.55)
+  assert.ok(Math.abs(g.stock[1].horses-(.25*800/60+.55*20/60))<1e-6)
 })
 test('cavalry deploys five abreast, needs a combat slot and cannot enter a gun crew',()=>{
   assert.ok(CAVALRY_SIZE<COMPANY_SIZE)
@@ -67,6 +72,8 @@ test('cavalry deploys five abreast, needs a combat slot and cannot enter a gun c
   for(const role of Object.keys(CAVALRY)){
     const a=g.muster(0,role)
     assert.equal(a.length,companySize(role))
+    assert.ok(a.every(u=>u.formation==='column'))
+    assert.equal(order(g,a,'formation',{formation:'line'}),'')
     const slots=deployment(g,a,215,30,0)
     assert.equal(new Set(slots.map(p=>p.z)).size,2)
     assert.equal(new Set(slots.map(p=>p.x)).size,5)
@@ -121,17 +128,22 @@ test('manual and automatic hussar rush share cooldown, reiters keep their distan
 })
 test('a full musket line has the edge over reiters in a costly open firefight',()=>{
   // Swap colours and engagement distances to cover both defensive fire
-  // and advancing into range. Keep the normal ammo and veterancy rules.
+  // and advancing into range. Keep both sides supplied for a sustained
+  // firefight. Powder, casualties and veterancy still use the game rules.
   const living=group=>group.filter(u=>u.hp>0).length
   for(const gap of [14,18,31]){
     let wins=0,survivors=0
-    for(let i=0;i<8;i++){
+    const duels=16
+    for(let i=0;i<duels;i++){
       const g=make(rng(100+Math.floor(i/2)*572)),mounted=i%2
       // The northern road is now on a slope. Isolate weapon balance
       // from the extra range and speed changes conferred by elevation.
       g.map.groundY=()=>0
       g.map.travelFactor=()=>1
       const groups=[0,1].map(team=>g.muster(team,team===mounted?'reiter':'musketeer'))
+      // Measure weapon balance to the last man. Neither side has a camp
+      // to retreat to. Field disengagement is covered by control-victory.
+      for(const camp of g.camps)camp.hp=0
       const riders=groups[mounted],line=groups[1-mounted]
       position(g,line,215,30)
       position(g,riders,215+(Math.floor(i/2)-2)*1.3,30+gap,Math.PI)
@@ -139,14 +151,17 @@ test('a full musket line has the edge over reiters in a costly open firefight',(
         assert.equal(attack(g,riders,line[10]),'')
         assert.equal(attack(g,line,riders[2]),'')
       }
-      for(let s=0;s<270&&(living(line)&&living(riders)||g.inFlight.length);s++)run(g,1)
+      for(let s=0;s<270&&(living(line)&&living(riders)||g.inFlight.length);s++){
+        if(s%30===0)for(const group of groups)loadCompany(g,group)
+        run(g,1)
+      }
       assert.ok(g.shots.every(n=>n>0))
       if(living(line)&&!living(riders)){
         wins++
         survivors+=living(line)
       }
     }
-    assert.ok(wins>4,`Musket line won ${wins}/8 at ${gap} m`)
+    assert.ok(wins>duels/2,`Musket line won ${wins}/${duels} at ${gap} m`)
     assert.ok(survivors/wins<COMPANY_SIZE*.6,'Reiters should still inflict significant casualties')
   }
 })
@@ -207,9 +222,10 @@ test('a full hussar squad breaks exposed shooters but loses to a planted square 
     position(g,a,215+(seed%5-2)*1.3,61,Math.PI)
     g.time=5
     assert.equal(attack(g,a,d[10]),'')
-    for(let i=0;i<48&&a.some(u=>u.hp>0)&&d.some(u=>u.hp>0);i++)run(g,1)
-    assert.notEqual(a.some(u=>u.hp>0),d.some(u=>u.hp>0))
-    return a.some(u=>u.hp>0)
+    const fighting=group=>group.some(u=>u.hp>0&&!u.retreating)
+    for(let i=0;i<48&&fighting(a)&&fighting(d);i++)run(g,1)
+    assert.notEqual(fighting(a),fighting(d))
+    return fighting(a)
   }
   for(const mode of ['jaeger','line','square','pikeman'])assert.equal(duel(mode,2),mode==='jaeger'||mode==='line',mode)
   const victories=Array.from({length:8},(_,i)=>duel('ranks',i)).filter(Boolean).length

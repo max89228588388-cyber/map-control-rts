@@ -128,7 +128,7 @@ test('musketeer voices distinguish other infantry, warn their owner and report l
   const other=field('musketeer',45,'grenadier')
   other.g.hit(other.a,other.b,1)
   assert.equal(other.order(other.a,null,'move'),'')
-  assert.deepEqual(other.calls(),[])
+  assert.deepEqual(other.calls(),['shooters','move'])
 })
 
 test('frequent replies exhaust each set without repeating at a round boundary',()=>{
@@ -207,6 +207,7 @@ test('incoming shots at an idle squad are reported once even on a miss, without 
     for(let i=0;i<3;i++)g.strike(b,a)
     assert.deepEqual(calls(),[expected],foe)
     g.time+=19
+    if(foe==='fieldgun')b.battery.phase='ready' // advance past reload in this clock-only fixture
     g.canSee=(team,unit)=>team===1||unit.team===team
     g.strike(b,a)
     assert.deepEqual(calls(),[expected,'unknown'],foe)

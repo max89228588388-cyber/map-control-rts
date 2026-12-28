@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {CombatRange,gunRoundPoint,gunImpactPoint,gunDispersion,RANGE_GUN_BLAST_RADIUS as blast} from '../src/combat-range.js'
+import {CombatRange,gunRoundPoint,RANGE_GUN_BLAST_RADIUS as blast} from '../src/combat-range.js'
+
+import {impact,dispersion} from '../src/battery.js'
 
 function range(random){
   const g=new CombatRange('hill',random),gun=g.units.find(u=>u.type==='fieldgun'),blue=g.units.find(u=>!u.team&&u!==gun)
@@ -15,18 +17,16 @@ function bluesAway(g){
   g.units.filter(u=>!u.team).forEach((u,i)=>Object.assign(u,{x:12+i,z:15,homeX:12+i,homeZ:15}))
 }
 function rolls(...values){let i=0;return ()=>values[i++%values.length]}
-const gap=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
-
-test('dispersion samples a disk around the aim point and grows with range',()=>{
+test('dispersion samples a range-dependent ellipse along the line of fire',()=>{
   const {g,gun,reds:[t]}=range()
-  const r=gunDispersion(gap(gun,t))
-  assert.ok(gunDispersion(10)<r&&r<gunDispersion(43))
+  const {across,along}=dispersion(gun,t)
+  assert.ok(along>across&&dispersion(gun,{x:35,z:35}).along<along)
   for(let i=0;i<8;i++){
-    const a=i/8*Math.PI*2,p=gunImpactPoint(gun,t,g.map,rolls(i/8,.25))
-    assert.ok(Math.abs(p.x-t.x-Math.cos(a)*r/2)<1e-9)
-    assert.ok(Math.abs(p.z-t.z-Math.sin(a)*r/2)<1e-9)
+    gun.battery.marks=[]
+    const a=i/8*Math.PI*2,p=impact({...g,random:rolls(i/8,.25)},gun,t)
+    assert.ok(Math.abs(p.x-t.x-Math.sin(a)*along/2)<1e-9)
+    assert.ok(Math.abs(p.z-t.z+Math.cos(a)*across/2)<1e-9)
   }
-  for(const q of [.1,.6,.99])assert.ok(gap(gunImpactPoint(gun,t,g.map,rolls(.39,q)),t)<r)
 })
 
 test('the rendered arc starts at the muzzle and ends at the actual ground impact',()=>{

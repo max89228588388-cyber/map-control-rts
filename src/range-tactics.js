@@ -39,20 +39,23 @@ const across=angle=>(a,b)=>(a.x-b.x)*Math.cos(angle)-(a.z-b.z)*Math.sin(angle)
 
 // Fit whole ranks between the same two flanks. Put extra files in the
 // middle first, so 21 men form 4 / 4 / 5 / 4 / 4 with 7 inside.
-export function squarePlan(n){
+export function squarePlan(n,tercio=false){
   const rows=Math.round(Math.sqrt(n+1)),extra=n%rows
   const start=Math.floor((rows-extra)/2)
-  const half=Math.max(rows-1,Math.ceil(n/rows)-1)*spacing/2
+  // Pikes face forward in closely spaced files. Muskets keep an unbroken
+  // perimeter, even when some ranks contain fewer men than the others.
+  const gap=tercio?1.04:spacing
+  const half=Math.max(rows-1,Math.ceil(n/rows)-1)*gap/2
   const slots=[]
   for(let row=0;row<rows;row++){
     const count=Math.floor(n/rows)+Number(row>=start&&row<start+extra)
     const z=rows===1?0:half*(1-2*row/(rows-1))
     const end=rows===1?0:row===0?1:row===rows-1?-1:0
     for(let i=0;i<count;i++){
-      const x=count===1?0:half*(2*i/(count-1)-1)
+      const x=tercio?(i-(count-1)/2)*gap:count===1?0:half*(2*i/(count-1)-1)
       const flank=count===1?0:i===0?-1:i===count-1?1:0
       // At corners the bayonet covers the diagonal between two faces.
-      slots.push({x,z,guard:!!(end||flank)||n===1,angle:Math.atan2(flank,end)})
+      slots.push({x,z,guard:!tercio&&(!!(end||flank)||n===1),angle:tercio?0:Math.atan2(flank,end)})
     }
   }
   const mid=centre(slots)
@@ -62,7 +65,7 @@ export function squarePlan(n){
 
 export function squareLine(group,p,angle){
   const start=centre(group),pairs=[],taken=new Set()
-  const slots=squarePlan(group.length).slots.map(q=>({
+  const slots=squarePlan(group.length,group[0].formation==='tercio').slots.map(q=>({
     ...offset(p,angle,q.x,q.z),angle:angle+q.angle,front:angle,guard:q.guard
   }))
   // Keep occupied posts first. Match relative positions (not distance to the
@@ -102,14 +105,37 @@ function columnLine(group,p,angle){
   }
   return slots
 }
+// Stagger the riflemen in depth. Stable offsets keep a preview, the real
+// order and a replay identical without drawing from the battle RNG.
+const skirmishWidth=n=>Math.ceil(Math.sqrt(n*2))
+function skirmish(group,p,angle){
+  const n=group.length,cols=skirmishWidth(n),rows=Math.ceil(n/cols)
+  const depth=u=>u.x*Math.sin(angle)+u.z*Math.cos(angle)
+  const men=group.slice().sort((a,b)=>depth(b)-depth(a)||a.id-b.id)
+  const slots=[]
+  for(let r=0;r<rows;r++){
+    const row=men.splice(0,Math.ceil(men.length/(rows-r))).sort(across(angle))
+    for(const [j,u] of row.entries()){
+      const i=slots.length+1
+      const side=(j-(row.length-1)/2)*2.35+.49*Math.sin(i*2.4)+.63*(r%2)
+      const forward=-r*2.65+.71*Math.cos(i*4.1)
+      slots.push({...offset(p,angle,side,forward),angle,id:u.id})
+    }
+  }
+  const mid=centre(slots)
+  for(const q of slots){q.x+=p.x-mid.x;q.z+=p.z-mid.z}
+  return slots
+}
 export function frontage(group,formation=group[0].formation){
   if(formation==='column')return Math.min(group.length,3)*(group[0].type==='rider'?horseSpacing:spacing)
+  if(group[0].variant==='jaeger')return skirmishWidth(group.length)*2.35
   if(group[0].type==='rider')return Math.ceil(group.length/2)*horseSpacing
-  if(formation==='square')return 2*squarePlan(group.length).half+1
+  if(formation==='square'||formation==='tercio')return 2*squarePlan(group.length,formation==='tercio').half+1
   return (formation==='ranks'?Math.ceil(group.length/3):group.length)*spacing
 }
 function line(group,p,angle){
   if(group[0].formation==='column')return columnLine(group,p,angle)
+  if(group[0].variant==='jaeger')return skirmish(group,p,angle)
   if(group[0].type==='rider'){
     // Preserve the front rank when wheeling and leave room for necks and tails.
     const depth=u=>u.x*Math.sin(angle)+u.z*Math.cos(angle)
@@ -120,7 +146,7 @@ function line(group,p,angle){
     })))
   }
   const formation=group[0].formation
-  if(formation==='square')return squareLine(group,p,angle)
+  if(formation==='square'||formation==='tercio')return squareLine(group,p,angle)
   if(formation==='ranks'){
     const slots=[]
     for(const row of [0,1,2]){

@@ -9,13 +9,14 @@ import {GRENADE} from './range-grenade.js';
 import {MUSKET_RELOAD as RELOAD, musketElapsed} from './range-reload.js';
 import {initialGait,advanceGait,charging,runBody,runFoot} from './infantry-gait.js';
 import {Matrix4, Quaternion, Vector3} from 'three';
-import {HAND_INVERSE, blend, forward, mixPose, pivotTurn, reattach, sample, solveArm, solveJoint, turn} from './skeleton.js';
+import {HAND_INVERSE, HAND_FRAME, blend, forward, mixPose, pivotTurn, reattach, sample, solveArm, solveJoint, turn} from './skeleton.js';
 
 const {sin, cos, atan2, asin, exp, min, max} = Math;
 // The range fires after a .27 s windup and reloads for the rest of this cooldown.
 export {RELOAD}
 // Barrel mouth of the musket in its own frame (muzzle along +Y).
 export const MUZZLE=[0,1.17,-.048]
+export const RIFLE_MUZZLE=[0,.8,-.048]
 // Where the stock sits in the closed fist: back of the hand +X, fist axis +Y, knuckles +Z.
 export const FIST=[-.01,0,.122]
 // Ankle height of a flat sole, and how far up a foot may be to still count as standing.
@@ -24,8 +25,9 @@ const ANKLE=.104, LOOSE=.035;
 const KNEE=.11;
 // The fall clip was recorded on a thin body: this coat, seat and hat would sink into the ground.
 const LIE=.12;
-// The veteran rests on the short doublet below the backplate.
-const VETERAN_LIE=.077, FIRELOCK_LIE=.063, WIDE_BRIM_LIE=.076;
+// The veteran rests on the short doublet below the backplate; the jerkin musketeer has a
+// thinner back brim and lies lower than the 1640s doublet.
+const VETERAN_LIE=.077, FIRELOCK_LIE=.063, WIDE_BRIM_LIE=.076, JERKIN_LIE=.057;
 // Where the shoe can touch the ground, counted from the ankle joint: heel and sole in the
 // frame of the foot, the tip of the toe in the frame of the toe, which bends at the ball.
 const SHOE=[[0,-.104,-.028,0],[0,-.104,.098,0],[0,-.052,-.028,0],[0,-.010,.098,0],[0,-.015,-.099,1],[0,-.011,.072,1],[0,.011,.072,1]];
@@ -64,7 +66,86 @@ const GRIP=0, DIR=3, TOP=6, BODY=9, TORSO=10, LEAN=11, HEAD=12, SUPPORT=13,
 const PLACED=[[GRIP,true],[DIR,false],[TOP,false],[ELBOW_R,false],[ELBOW_L,false]];
 
 const smooth=x=>x<=0?0:x>=1?1:x*x*(3-2*x);
+// Working poses use the same two-hand IK as the musket. A long shove
+// into the bank is followed by a low scoop, hip turn and throw.
+const digging=[
+  [0,   -.25,1.37,.25, .23,-.78,.57,.13,-.22],
+  [.16, -.21,1.47,.29, .23,-.86,.45,.09,-.12],
+  [.33, -.14,1.01,.34, .17,-.96,.26,.48,-.09],
+  [.49, -.17,.92,.24, .26,-.80,.55,.60,-.19],
+  [.68, -.27,1.14,.22, .30,-.47,.81,.34,-.21],
+  [.81, -.08,1.38,.38, .63,-.08,.77,.18,.36],
+  [1,   -.25,1.37,.25, .23,-.78,.57,.13,-.22]
+]
+function workPose(p,st,time,install){
+  const phase=(time*(install?1.34:.61+st.seed*.12)+st.seed)%1
+  let i=1
+  while(digging[i][0]<phase)i++
+  const a=digging[i-1],b=digging[i],t=smooth((phase-a[0])/(b[0]-a[0]))
+  const value=j=>a[j]+(b[j]-a[j])*t
+  for(let j=0;j<6;j++)p[j]=value(j+1)
+  p[BODY]=value(8)*.25;p[TORSO]=value(8);p[LEAN]=value(7);p[HEAD]=-p[TORSO]*.5
+  p[TOP]=0;p[TOP+1]=1;p[TOP+2]=0
+  p[SUPPORT]=.37;p[HAND_L]=p[HAND_R]=1
+  if(install){
+    const swing=.5-.5*cos(phase*Math.PI*2)
+    p[GRIP]=-.13;p[GRIP+1]=1.32-.24*swing;p[GRIP+2]=.29+.13*swing
+    p[DIR]=.12;p[DIR+1]=.82-swing;p[DIR+2]=.49
+    p[SUPPORT]=.2;p[LEAN]=.13+.24*swing;p[TORSO]=-.24+.16*swing
+  }
+}
 const flatGround=()=>0
+
+// t, right hand xyz, angle of shaft from vertical, lateral cant, separation
+// of fists, bend and twist. The head follows a circular arc on the downswing.
+const chopping=[
+  [0,  -.11,1.05,.39,1.96, .15,.26,.37, .16],
+  [.2, -.22,1.14,.32,1.53, .19,.32,.25,-.16],
+  [.46,-.32,1.49,.22, .29,-.06,.27,.04,-.46],
+  [.60,-.28,1.58,.23,-.29,-.15,.23,.02,-.53],
+  [.72,-.18,1.45,.33, .65, .02,.23,.13,-.24],
+  [.83,-.11,1.04,.45,2.04, .19,.16,.42, .19],
+  [.87,-.11,1.11,.42,1.89, .16,.18,.36, .15],
+  [1,  -.11,1.05,.39,1.96, .15,.26,.37, .16]
+]
+const hammering=[
+  [0,  -.09,1.05,.46,1.74,.16,.18,.42, .07],
+  [.22,-.12,1.21,.36,1.31,.18,.2, .25,-.08],
+  [.47,-.17,1.49,.27, .10,.16,.21,.06,-.20],
+  [.60,-.15,1.48,.29, .22,.13,.20,.07,-.16],
+  [.79,-.09,1.00,.47,1.97,.16,.16,.46, .09],
+  [.86,-.09,1.12,.46,1.63,.16,.16,.36, .06],
+  [1,  -.09,1.05,.46,1.74,.16,.18,.42, .07]
+]
+const levering=[
+  [0,  -.07, .88,.64, .24, .28,.31,.58, .07],
+  [.22,-.04, .91,.61, .28,-.15,.30,.55,-.14],
+  [.41,-.08,1.02,.47,-.24, .17,.29,.30,-.04],
+  [.51,-.06, .92,.57, .08, .28,.31,.46, .08],
+  [.7, -.17,1.32,.24,-.52, .39,.28,-.07,-.30],
+  [.82,-.21,1.34,.28,-.36, .35,.3, .02,-.33],
+  [1,  -.07, .88,.64, .24, .28,.31,.58, .07]
+]
+export function woodPhase(seed,time,rate){
+  return (seed+time*rate*(1+seed*.16))%1
+}
+function woodPose(p,st,time,unit){
+  const chop=unit.anim==='chop',hammer=unit.anim==='stakes'&&!unit.planting
+  const keys=chop?chopping:hammer?hammering:levering
+  let phase=woodPhase(st.seed,time,chop?.74:hammer?1.14:.54)
+  if(unit.planting)phase=1-phase
+  let i=1
+  while(keys[i][0]<phase)i++
+  const a=keys[i-1],b=keys[i],t=smooth((phase-a[0])/(b[0]-a[0]))
+  const value=j=>a[j]+t*(b[j]-a[j])
+  const turn=value(4),twist=value(8)
+  p[GRIP]=value(1);p[GRIP+1]=value(2);p[GRIP+2]=value(3)
+  p[DIR]=value(5);p[DIR+1]=cos(turn);p[DIR+2]=sin(turn)
+  p[TOP]=0;p[TOP+1]=sin(turn);p[TOP+2]=-cos(turn)
+  p[SUPPORT]=value(6);p[BODY]=twist*.18;p[TORSO]=twist;p[LEAN]=value(7);p[HEAD]=-twist*.7
+  p[ELBOW_R]=-.85;p[ELBOW_L]=.79;p[ELBOW_R+1]=p[ELBOW_L+1]=-.65
+  p[HAND_R]=p[HAND_L]=1
+}
 
 // Each beat places the fore-end first. The stock slides in the supporting
 // hand so the muzzle comes within reach of the other hand, even in cover.
@@ -186,12 +267,12 @@ const skinD=new Matrix4();
 
 // The left palm supports the weapon throughout. The right fist and the
 // visible end of the ramrod share the same moving point on the bore axis.
-function workFirelock(st,out,t,push,shoulder,lengths){
+function workFirelock(st,out,t,push,shoulder,lengths,tip){
   const load=st.load
   pouch.set(-.245,1.015,.09)
   lips.set(-.125,1.455,.182)
   if(st.kneel>.001){pouch.applyMatrix4(chest);lips.applyMatrix4(chest)}
-  bore.fromArray(MUZZLE).applyMatrix4(out.musket)
+  bore.fromArray(tip).applyMatrix4(out.musket)
   const take=envelope(t,.55,1.02,1.23,1.82)
   const bite=envelope(t,1.23,1.82,2.01,2.61)
   const pour=envelope(t,2.01,2.61,3.05,3.54)
@@ -312,6 +393,7 @@ function setLeg(W, leg, bone, pitch, roll, run) {
 // tilted the soldier stands, for one soldier. opts: ground(x,z) of the map, kneel
 // (the soldier holds a kneeling cover), hitAt (time of the last round that struck).
 export function poseSoldier(skel, st, unit, time, dt, out, opts={}) {
+  const model=opts.model??unit.variant
   const distance=Math.hypot(unit.x-st.x,unit.z-st.z), advance=min(.12,max(0,dt)), k=1-exp(-advance*13);
   const facing=unit.angle||0;
   st.yaw+=atan2(sin(facing-st.yaw),cos(facing-st.yaw))*(1-exp(-advance*18));
@@ -320,6 +402,8 @@ export function poseSoldier(skel, st, unit, time, dt, out, opts={}) {
   st.charge+=(+charging(unit)-st.charge)*k
   st.idle+=dt;
   const attack=unit.anim==='attack';
+  const wood=unit.anim==='chop'||unit.anim==='stakes'||unit.anim==='dismantle'
+  const working=wood||unit.anim==='dig'||unit.anim==='install'
   const windup=attack&&Number.isFinite(unit.windup)?unit.windup:0;
   const pike=st.kind==='pike', close=!unit.grenadeThrow&&(unit.bayonet||unit.rangeDaggerTarget);
   const elapsed=pike?-1:musketElapsed(unit)
@@ -332,12 +416,13 @@ export function poseSoldier(skel, st, unit, time, dt, out, opts={}) {
     1-smooth((time-((unit.bayonet?unit.bayonetAt:unit.rangeDaggerAt)??-Infinity))/.34);
   // Bring the weapon up within the windup (.27 s for guns, .40 s for pikes).
   // Hold it throughout the attack, including the transition to loading.
-  const presenting=attack&&(close||windup>0||cooldown>0)||elapsed>=0||unit.bayonet&&(unit.anim==='walk'||unit.guard);
+  const stationed=unit.fortReady&&unit.task!=='move'&&(unit.station!=null||unit.duty==='guard')
+  const presenting=stationed||attack&&(close||windup>0||cooldown>0)||elapsed>=0||unit.bayonet&&(unit.anim==='walk'||unit.guard);
   // Limit the sweep of the free arm, especially when releasing the stock.
   st.present=presenting?min(1,st.present+advance/(pike ? .34 : .24)):max(0,st.present-advance/(unit.grenadeThrow ? .18 : pike ? .20 : .38));
   // Stagger intermediate gestures without shifting the instant of the shot.
   const drillTime=elapsed+(st.seed-.5)*.36*envelope(elapsed,.4,1.7,6.4,7.9)
-  st.load=st.present*envelope(drillTime,.26,.85,7.57,8.16)
+  st.load=working?0:st.present*envelope(drillTime,.26,.85,7.57,8.16)
   const recoil=(1-smooth((time-st.shot)/(pike?.34:.26)))*(1-st.load);
   // A killed soldier hands the body over to the fall; one holding a kneeling cover folds the legs.
   const dead=Number.isFinite(unit.rangeDeadAt), since=dead?time-unit.rangeDeadAt:0, live=dead?1-smooth(since/.22):1;
@@ -352,6 +437,10 @@ export function poseSoldier(skel, st, unit, time, dt, out, opts={}) {
   p[HAND_L]=pike?smooth((st.present-.51)/.48):smooth((st.present-.36)/.63);
   if(!pike)p[SUPPORT]=close?.26:.34;
   const pushRod=st.load>0?reloadPose(p,drillTime,st.load,st.kneel):0
+  // The shorter E23 fore-end ends below the old carrying hand. Slide
+  // the grip down without changing the butt height, lock or aiming pose.
+  const rifleDrop=model==='e23'&&!working?.25*(1-st.run)*(1-st.present)*(1-st.kneel):0
+  p[GRIP+1]-=rifleDrop
   if(st.run)carryAtRun(p,st,pike)
   muzzle.set(p[DIR],p[DIR+1],p[DIR+2]).normalize();
   if(pike||close){
@@ -370,6 +459,8 @@ export function poseSoldier(skel, st, unit, time, dt, out, opts={}) {
     p[LEAN]-=.07*recoil;
   }
 
+  if(wood)woodPose(p,st,time,unit)
+  else if(working)workPose(p,st,time,unit.anim==='install')
   const idle=skel.clips.idle, walk=skel.clips.walk;
   sample(idle,st.idle/skel.duration('idle')+st.seed,localT,localQ);
   if(st.pace>.001){
@@ -433,13 +524,13 @@ export function poseSoldier(skel, st, unit, time, dt, out, opts={}) {
   underside.copy(top).multiplyScalar(-1).addScaledVector(muzzle,muzzle.dot(top)).normalize();
   lockward.crossVectors(muzzle,underside);
   out.musket.makeBasis(lockward,muzzle,underside).setPosition(grip);
-  if(pike)out.musket.setPosition(point.copy(grip).addScaledVector(muzzle,-.383*(1-st.present)*(1-st.pace*.2)*(1-st.run)));
-  if(!pike){
+  if(pike&&!working)out.musket.setPosition(point.copy(grip).addScaledVector(muzzle,-.383*(1-st.present)*(1-st.pace*.2)*(1-st.run)));
+  if(!pike&&!working){
     // Lift clear of slopes and of the bent knee, slide back to the lock to fire.
     const hold=(1-st.present)*(1-st.load)*(1-st.run);
     const slide=.85-.22*st.pace-.54*st.kneel;
     const lower=st.load>0?beat[8]*st.load:0
-    out.musket.setPosition(point.copy(grip).addScaledVector(muzzle,-slide*hold-lower).addScaledVector(underside,.027*hold));
+    out.musket.setPosition(point.copy(grip).addScaledVector(muzzle,-slide*hold-lower+rifleDrop).addScaledVector(underside,.027*hold));
   }
   if(dead){
     // The firelock leaves the hands and lies flat beside the body, turned as it happens to fall.
@@ -496,7 +587,7 @@ export function poseSoldier(skel, st, unit, time, dt, out, opts={}) {
       out.tilt.slerpQuaternions(none.set(0,0,0,1),spinA.setFromUnitVectors(rise,slope),smooth((since-.45)/.9));
       // Settle onto the thinner doublet after the initial roll. Until then
       // the uphill foot can hit the slope before the torso tilts to match it.
-      const rest=pike?VETERAN_LIE:unit.variant==='grenadier'||unit.variant==='jaeger'?FIRELOCK_LIE:WIDE_BRIM_LIE;
+      const rest=pike?VETERAN_LIE:model==='grenadier'||model==='jaeger'?FIRELOCK_LIE:model==='jerkin'?JERKIN_LIE:WIDE_BRIM_LIE;
       out.lift-=(LIE-rest)*smooth((since-1)/.35);
       out.lift*=1-resting;
       if(since<1.35){
@@ -569,23 +660,38 @@ export function poseSoldier(skel, st, unit, time, dt, out, opts={}) {
 
   const lengths=skel.bone('upperarm_l','lowerarm_l','hand_l'), fist=pike?PIKE_FIST:FIST;
   out.paper=out.rod=0
-  if(st.load>0)workFirelock(st,out,drillTime,pushRod,W[I.upperarm_r],lengths)
+  if(st.load>0)workFirelock(st,out,drillTime,pushRod,W[I.upperarm_r],lengths,model==='e23'?RIFLE_MUZZLE:MUZZLE)
   else out.rightGrip.copy(grip)
   out.openHand=toss?1-toss*(1-smooth((throwTime+.055)/.095)):1-p[HAND_L]*live;
+  // Rest the arm like the other infantry. Reach for the satchel only
+  // when the throw starts and close the hand before lifting the grenade.
+  const armed=model==='g11'&&!!casting&&!working&&!unit.bayonet&&!unit.rangeDaggerTarget
+  const pickup=armed?smooth((throwTime+GRENADE.release)/.115):0
+  const ready=armed&&throwTime<0?pickup*(1-toss):0
+  out.grenadeVisible=armed&&pickup>.88&&throwTime<0
+  if(ready)out.openHand+=(.32-out.openHand)*ready
   for(const side of [1,-1]){
+    const holding=side>0&&ready>0
     const throwing=side>0&&toss>0;
-    const weight=throwing?toss:(side>0?p[HAND_L]:p[HAND_R])*live;
+    const weight=holding?min(1,ready+toss+p[HAND_L]):throwing?toss:(side>0?p[HAND_L]:p[HAND_R])*live;
     if(weight<=0){
       out.reach[side>0?'left':'right']=0;
       continue;
     }
     const upperJoint=side>0?I.upperarm_l:I.upperarm_r, lower=side>0?I.lowerarm_l:I.lowerarm_r, hand=side>0?I.hand_l:I.hand_r;
     point.setFromMatrixPosition(W[upperJoint]);
-    if(throwing){
+    if(holding&&!throwing){
+      contact.copy(point).add(span.set(.084,-.407,.161))
+      pole.set(.87,-1,-.34)
+      columnZ.set(.48,.16,.86).normalize()
+      columnY.crossVectors(columnZ,span.set(0,-1,0)).normalize()
+      columnX.crossVectors(columnY,columnZ)
+    }else if(throwing){
       // The right hand keeps the musket. Guide the free fist over the shoulder
       // and let the wrist follow the forearm through release.
       const swing=smooth((throwTime+.18)/.26);
       contact.copy(point).add(span.set(.17-.08*swing,.24+.15*sin(Math.PI*swing)-.34*swing**4,-.18+.78*swing));
+      if(holding)contact.lerp(span.set(.084,-.407,.161).add(point),ready)
       pole.set(.9,-.6,-.45);
       solveJoint(point,contact,pole,lengths[0],lengths[1]+fist[2],elbowGuide);
       columnZ.subVectors(contact,elbowGuide).normalize();
@@ -625,6 +731,21 @@ export function poseSoldier(skel, st, unit, time, dt, out, opts={}) {
     }else blend(W[hand],handBasis,weight,W[hand]);
   }
 
+  if(out.grenadeVisible){
+    skinA.multiplyMatrices(W[I.hand_l],skel.inverse[I.hand_l]).multiply(HAND_FRAME[1]).copyPosition(W[I.hand_l])
+    point.set(-.043,0,.113).applyMatrix4(skinA)
+    out.grenade.makeRotationZ(-.06-.38*toss).setPosition(point)
+    if(casting&&unit.review){
+      st.lastRelease=casting.release
+      ;(st.throwOrigin??=new Vector3()).copy(point)
+    }
+  }else if(armed&&unit.review&&throwTime>=0&&throwTime<.63&&Math.abs(st.lastRelease-casting.release)<.0001){
+    // Only the model viewer needs its own projectile. A battle supplies
+    // the grenade flight from the simulation after the palm lets go.
+    point.copy(st.throwOrigin).add(span.set(-.29*throwTime,3.6*throwTime-4.905*throwTime**2,8.6*throwTime))
+    out.grenade.makeRotationX(throwTime*10).setPosition(point)
+    out.grenadeVisible=true
+  }
   // Coat skirts swing with their thigh so the buff cloth does not cut through.
   skinB.multiplyMatrices(W[I.pelvis],skel.inverse[I.pelvis]);
   spinB.setFromRotationMatrix(skinB).invert();
@@ -648,7 +769,7 @@ export function poseSoldier(skel, st, unit, time, dt, out, opts={}) {
 
 export function makePoseOutput(n){
   return {world:Array.from({length:n},()=>new Matrix4()),musket:new Matrix4(),
-    rightGrip:new Vector3(),ramrod:new Matrix4(),cartridge:new Matrix4(),paper:0,rod:0,
+    rightGrip:new Vector3(),grenade:new Matrix4(),grenadeVisible:false,ramrod:new Matrix4(),cartridge:new Matrix4(),paper:0,rod:0,
     skirt:[new Matrix4(),new Matrix4(),new Matrix4(),new Matrix4()],hanger:new Matrix4(),params:new Float32Array(POSES.carry.length),
     reach:{left:0,right:0},openHand:0,body:0,lift:0,tilt:new Quaternion()};
 }

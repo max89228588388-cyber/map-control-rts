@@ -1,12 +1,11 @@
-// Only used by the renderer. Neither navigation nor the line of fire reads
-// these sites. All offsets are in metres, with +z pointing out of the tent.
+// Decoration sites are visual only. The road samples are shared with navigation.
 import {inBox} from './cover-geometry.js'
 
 const {cos,sin,hypot,PI}=Math
 
 // Match the quadratic path painted by meadows(). Samples also give the
 // wheel tracks a local tangent through the bends and across junctions.
-function sampleRoad(path){
+export function sampleRoad(path){
   const out=[path[0]]
   let [x,z]=path[0]
   for(let i=1;i<path.length;i++){

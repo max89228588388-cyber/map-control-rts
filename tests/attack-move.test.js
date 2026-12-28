@@ -126,8 +126,8 @@ test('a marching company targets the crew, passes abandoned guns and keeps movin
   assert.ok(a.every(u=>u.task==='move'&&!u.rangeAttack))
   g.stock[0].ammo=100
   run(g,.8)
-  assert.ok(a.every(u=>u.rangeAttack&&gun.crew.some(m=>m.id===u.targetId)))
-  eliminate(g,gun.crew);run(g,1.2)
+  assert.ok(a.every(u=>u.rangeAttack&&g.guns.some(p=>p.crew.some(m=>m.id===u.targetId))))
+  eliminate(g,g.guns.flatMap(p=>p.crew));run(g,1.2)
   assert.ok(gun.abandoned)
   assert.ok(a.every(u=>u.task==='move'&&u.rangePatrol&&!u.rangeAttack))
 })

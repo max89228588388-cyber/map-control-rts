@@ -2,6 +2,8 @@ import {bearing,distance,offset} from './range-tactics.js'
 import {GRENADE,launchGrenade} from './range-grenade.js'
 import {CAMP_RADIUS,replacement,spend} from './control-rules.js'
 
+export const REDOUBT_DELAY=20,REBUILD_DELAY=60
+
 // The fixed garrison shares the fort's hitbox. It has no mobile company,
 // upkeep, selection, hospital patients, capture power or victory condition.
 export function createRedoubts(g){
@@ -29,13 +31,14 @@ export function createRedoubts(g){
 
 export function hitRedoubt(g,b,source,damage){
   b.hp=Math.max(0,b.hp-damage)
+  b.repairAt=g.time+(b.hp?REDOUBT_DELAY:REBUILD_DELAY)
   g.event('hit',b,{team:source.team,entityType:source.type,amount:damage})
   if(!b.hp){
     for(const u of b.guards)u.hp=0
     g.byId.delete(b.id)
     g.dirty=true
     g.event('death',b)
-    g.notice(b.team,'Редут разрушен',true)
+    g.notice(b.team,'Редут штаба разрушен · восстановление после отхода врага',true)
     return
   }
   b.loss+=damage
@@ -49,11 +52,27 @@ export function hitRedoubt(g,b,source,damage){
   }
 }
 
+function repairRedoubt(g,b){
+  if(b.hp>=b.maxHp||!g.camps[b.team].hp||g.time<(b.repairAt??0))return
+  if(g.units.some(u=>u.hp&&!u.abandoned&&u.team===1-b.team&&distance(u,b)<b.range))return
+  if(!b.hp){
+    // Ruins remain traversable until there is room to rebuild. Guards
+    // return via the normal paid replacement queue, never for free.
+    if(g.units.some(u=>u.hp&&distance(u,b)<b.radius+u.radius+.6)||
+      g.fleches.some(f=>distance(f,b)<b.radius+9))return
+    b.hp=b.maxHp*.25;b.loss=0;b.replaceAt=g.time
+    g.byId.set(b.id,b);g.dirty=true
+    g.notice(b.team,'Редут у штаба восстановлен · пополняем гарнизон')
+  }else b.hp=Math.min(b.maxHp,b.hp+15)
+  b.repairAt=g.time+1
+}
+
 // Only reserve resources for replacements which are due. Hospital
 // reunions are free and still proceed when a fort is short of equipment.
 export function reinforceRedoubts(g){
   const reserved=[new Set(),new Set()]
   for(const b of g.redoubts){
+    repairRedoubt(g,b)
     if(!b.hp||!g.camps[b.team].hp||g.time<b.replaceAt)continue
     const u=b.guards.find(v=>!v.hp)
     if(!u)continue

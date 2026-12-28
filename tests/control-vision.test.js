@@ -7,7 +7,7 @@ import {frame} from '../tools/duel-rooms.mjs'
 import {applyFrame} from '../src/duel-client.js'
 import {controlBot} from '../src/control-bot.js'
 
-const make=()=>new ControlGame({bots:[false,false]})
+const make=()=>new ControlGame({startingSupply:false,bots:[false,false]})
 function man(g,team,x,z,role='musketeer'){
   return g.soldier(g.company(team,role),{x,z})
 }
@@ -58,7 +58,7 @@ test('each player has one invulnerable observer. It can change course, hover, re
   assert.equal(b.hp,undefined)
   assert.equal(g.shots[1],0)
   assert.ok(g.command(1,{action:'order',mode:'attack',ids:[shooter.id],target:b.id,x:b.x,z:b.z}))
-  g.hit(g.camps[0],shooter,10000);g.tick(.04)
+  g.hit(g.camps[0],shooter,100000);g.tick(.04)
   assert.equal(g.winner,1)
 })
 test('exploration persists but contacts and enemy capture progress disappear without observers',()=>{

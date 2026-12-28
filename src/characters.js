@@ -728,12 +728,15 @@ function rigBuilder(batch, low, withCrew, painted) {
         s.body(0xcea767,[[-.26,.19,.15,0,0,.62],[-.21,.233,.21],[.06,.252,.18],[.2,.063,.058],[.29,.115,.1]],12,.054)
         s.band(hide,.173,.1,.092,.032)
       })
+    }
+    if(!low&&(role==='gunner'||role==='worker'&&!team)){
       add('mallet','smith',0,s=>{
         s.tube(wood,[[0,-.155,0,.027],[0,.381,0,.026]],6)
         s.tube(iron,[[0,.337,-.133,.075],[0,.337,.13,.076]],8)
         s.tube(steel,[[0,.337,.122,.075],[0,.337,.14,.077]],8)
       })
     }
+    if(role==='gunner')parts.gunner=true
     if(role==='gunner'&&!low){
       for(const piece of ['chest','skirt','thigh','shin','shoe','upper','lower'])
         add(piece,role,0,s=>gunnerPart(s,piece))
@@ -913,13 +916,19 @@ function poseLegs(rig,root,st,hipY,mounted,terrain,unit) {
 
 function poseArm(rig,chest,side,x,y,z,rotX=0,rotY=0,rotZ=0,poleY=-.53,poleX=.41*side,poleZ=-.89) {
   const shoulder = v(side*.218,rig.shoulderY??.464,0), hand = v(x,y,z);
+  // During a hand-off, the rammer can be farther away than a full arm.
+  // Reach toward it without scaling the sleeves or detaching the hand.
+  if(rig.gunner){
+    const reach=hand.distanceTo(shoulder)
+    if(reach>.649)hand.lerp(shoulder,1-.649/reach)
+  }
   const elbow=joint(chest,rig.upper,rig.lower,shoulder,hand,v(poleX,poleY,poleZ),.333,.318,.316,.302);
   // The knuckles follow the sleeve. The prop retains its own rotation at
   // the grip, including the bowstring, shield, axe and sword swing.
   q.setFromUnitVectors(down,v().subVectors(hand,elbow).normalize());
   put(side>0&&rig.leftHand?rig.leftHand:rig.hand,
     mat().makeRotationFromQuaternion(q).setPosition(hand).premultiply(chest));
-  return at(chest,x,y,z,rotX,rotY,rotZ);
+  return at(chest,hand.x,hand.y,hand.z,rotX,rotY,rotZ);
 }
 function poseBow(rig,chest,sway,walk,aim,draw) {
   const x = .344+.427*aim, y = .022+.527*aim+.057*walk, z = .194+.046*aim+sway*.114;
@@ -1016,7 +1025,7 @@ function pose(unit,rig,st,time,dt,groundY,low,driver,armour) {
   if(unit.inside==='horse')return
   if(unit.inside==='driver')rig=driver
   poseLegs(rig,root,st,hipY,mount,terrain,unit);
-  const pitch = (unit.treating?.60:0) + .046 + st.pace*.119 + st.work*.275 + (worker?.46:.193)*impact - .104*wind + .012*breath+(crew ? (unit.crewPhase==='push' ? .16 : unit.crewGrip?.length ? .11*(unit.crewAction??0) : 0) : 0);
+  const pitch = (unit.treating?.60:0) + .046 + st.pace*.119 + st.work*.275 + (worker?.46:.193)*impact - .104*wind + .012*breath+(crew ? (unit.crewPhase==='work' ? .18+.32*(unit.crewAction??0) : unit.crewPhase==='push' ? .16 : unit.crewGrip?.length ? .11*(unit.crewAction??0) : 0) : 0);
   const yaw = -.114*sway+(fallen?0:.046*sin(time*1.67+st.seed)) + (bow ? -1.452*st.pressure : .345*(impact-wind));
   const chest=at(root,-.019*sway,hipY,mount?-.098:0,pitch,yaw,.044*sway);
   if(rig.chest)put(rig.chest,chest)
@@ -1072,7 +1081,12 @@ function pose(unit,rig,st,time,dt,groundY,low,driver,armour) {
         continue;
       }
       const role=unit.crewRole??0, pulse=(.5+.5*sin(time*5.9+role*.8))*action;
-      if(push)poseArm(rig,chest,d,d*.205,.16,.48,.48,d*.08,-d*.15);
+      if(unit.crewPhase==='march')poseArm(rig,chest,d,d*.285,-.137+.055*st.pace,.066+.30*d*sway)
+      else if(unit.crewPhase==='work'&&unit.crewRole===2&&rig.mallet&&d<0&&unit.anim!=='walk'){
+        const arm=poseArm(rig,chest,d,-.174,.31-.39*action,.27+.135*action,.31+1.36*action)
+        put(rig.mallet,arm)
+      }else if(unit.crewPhase==='work')poseArm(rig,chest,d,d*.19,.09-.24*pulse,.36+.12*pulse,.4)
+      else if(push)poseArm(rig,chest,d,d*.205,.16,.48,.48,d*.08,-d*.15);
       else if(shielding)poseArm(rig,chest,d,d*.16,.35,.26,.40,d*.12,-d*.38);
       else poseArm(rig,chest,d,d*(.285-.115*action),-.153+.393*action+.06*pulse,
         .057+.353*action+.1*pulse,.07+.66*action,d*.12,-d*.09);

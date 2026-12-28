@@ -1,5 +1,5 @@
-"""Package the same offline bot match for macOS and Windows from a Mac."""
-import hashlib, plistlib, shutil, struct, subprocess, sys, tempfile, zipfile
+"""Package the full game for macOS and Windows on a Mac after npm run duel:build."""
+import gzip, hashlib, mmap, plistlib, shutil, struct, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
@@ -8,6 +8,8 @@ base=root/'output/desktop-release'
 stage=base/'stage'
 checks=base/'checks'
 release=base/'release'
+game=root/'output/Контроль карты'
+html=game/'Контроль карты.html'
 chain=base/'toolchain'
 for p in (stage,checks,release):p.mkdir(parents=True,exist_ok=True)
 icns=root/'tools/bot-desktop/MapControl.icns'
@@ -16,6 +18,8 @@ def run(*args,work=stage):
 def runtime():
     return [chain/'dotnet/dotnet', chain/'roslyn/tasks/netcore/bincore/csc.dll','-nologo','-noconfig','-nostdlib+','-optimize+','-deterministic+']
 def windows():
+    with (stage/'game.gz').open('wb') as out, gzip.GzipFile(fileobj=out,mode='wb',compresslevel=5,mtime=0) as dest, html.open('rb') as src:
+        shutil.copyfileobj(src,dest)
     # WebView2 is pinned to the same SDK as tools/desktop/build.ps1.
     sdk=chain/'webview2.nupkg'
     assert hashlib.sha256(sdk.read_bytes()).hexdigest()=='ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74'
@@ -39,10 +43,10 @@ def windows():
             body+=raw
         (stage/'MapControl.ico').write_bytes(directory+body)
     desktop=root/'tools/desktop'
-    manifest=(desktop/'app.manifest').read_text(encoding='utf-8-sig').replace('name="VenetsSevera"','name="MapControl"')
+    manifest=(desktop/'app.manifest').read_text(encoding='utf-8-sig')
     (stage/'map.manifest').write_text(manifest,encoding='utf-8')
     asm=['mscorlib','System','System.Core','System.Drawing','System.Windows.Forms']
-    arguments=['-target:winexe','-platform:x64','-define:BOT_ONLY','-win32icon:MapControl.ico','-win32manifest:map.manifest',
+    arguments=['-target:winexe','-platform:x64','-win32icon:MapControl.ico','-win32manifest:map.manifest',
                *['-r:'+str(refs/(lib+'.dll')) for lib in asm],*['-r:'+Path(n).name for n in packages[:2]],
                *['-resource:'+Path(n).name+','+Path(n).name for n in packages],
                '-resource:game.gz,game.gz','-out:MapControl.exe',desktop/'GameWindow.cs']
@@ -51,54 +55,87 @@ def windows():
     run('file',exe)
     shutil.copyfile(exe,release/'MapControl-Windows-x64.exe')
 
-def mac(smoke=False):
-    dest=checks if smoke else stage
-    app=dest/('MapControl Test.app' if smoke else 'Контроль карты.app')
-    with tempfile.TemporaryDirectory(dir=dest) as work:
-        folder=Path(work)/app.name
+    with exe.open('rb') as f,mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as image,(stage/'game.gz').open('rb') as packed:
+        assert image[:2]==b'MZ' and image.find('Пики и порох'.encode('utf-16le'))>0
+        start=image.find(packed.read(32768))
+        assert start>0
+        image.seek(start)
+        packed.seek(0)
+        while True:
+            chunk=packed.read(1024*1024)
+            if not chunk: break
+            assert image.read(len(chunk))==chunk
+        with gzip.open(stage/'game.gz','rb') as payload,html.open('rb') as source:
+            while True:
+                block=source.read(1024*1024)
+                assert payload.read(1024*1024)==block
+                if not block: break
+    print('Windows x64 embedded game verified',flush=True)
+
+def node_runtime(work,arch):
+    # Pin the two official Node.js distributions for the local multiplayer server.
+    version='v22.20.0'
+    name=f'node-{version}-darwin-{arch}'
+    digests={'arm64':'cc04a76a09f79290194c0646f48fec40354d88969bec467789a5d55dd097f949',
+             'x64':'00df9c5df3e4ec6848c26b70fb47bf96492f342f4bed6b17f12d99b3a45eeecc'}
+    chain.mkdir(exist_ok=True)
+    archive=chain/(name+'.tar.gz')
+    if not archive.exists():
+        run('curl','--proto','=https','-fLsS','--retry','2','--max-time','200',
+            f'https://nodejs.org/dist/{version}/{archive.name}','-o',archive)
+    if hashlib.sha256(archive.read_bytes()).hexdigest()!=digests[arch]:
+        raise RuntimeError('Checksum mismatch for '+archive.name)
+    run('tar','-xzf',archive,name+'/bin/node',name+'/LICENSE',work=work)
+    return work/name
+
+def mac():
+    app=stage/'Пики и порох.app'
+    with tempfile.TemporaryDirectory(dir=stage) as tmp:
+        work=Path(tmp)
+        folder=work/app.name
         content=folder/'Contents'
-        binary=content/'MacOS/MapControl'
+        tools=root/'tools/macos'
         res=content/'Resources'
-        binary.parent.mkdir(parents=True)
+        bin_dir=content/'MacOS'
+        bin_dir.mkdir(parents=True)
         res.mkdir()
-        info=plistlib.loads((root/'tools/macos/Info.plist').read_bytes())
-        info.update(CFBundleExecutable='MapControl',CFBundleName='Контроль карты',CFBundleDisplayName='Контроль карты',
-                    CFBundleIdentifier='ru.venetssevera.mapcontrol'+('.smoke' if smoke else ''),
-                    CFBundleShortVersionString='1.0.0',CFBundleVersion='1',CFBundleIconFile='MapControl.icns')
-        del info['NSLocalNetworkUsageDescription'],info['NSAppTransportSecurity']
-        (content/'Info.plist').write_bytes(plistlib.dumps(info))
+        shutil.copyfile(tools/'Info.plist',content/'Info.plist')
         run('plutil','-lint',content/'Info.plist')
-        shutil.copyfile(icns,res/'MapControl.icns')
-        shutil.copyfile(stage/'index.html',res/'Контроль карты.html')
+        shutil.copyfile(icns,res/'Venets.icns')
+        for name in ['Контроль карты.html','server.mjs','Как играть.txt']:
+            shutil.copyfile(game/name,res/name)
         def build(arch):
-            output=Path(work)/arch
-            flags=['-D','SMOKE',root/'tools/bot-desktop/Smoke.swift'] if smoke else []
+            output=work/arch
             run('swiftc','-target',arch+'-apple-macosx14.0','-parse-as-library','-swift-version','5',
-                '-O','-D','BOT_ONLY',root/'tools/macos/Game.swift',*flags,'-o',output)
+                '-O',tools/'Game.swift',tools/'Duel.swift','-o',output)
             return output
         with ThreadPoolExecutor(max_workers=2) as pool:
-            parts=list(pool.map(build,['arm64','x86_64'] if not smoke else ['arm64']))
-        if smoke: shutil.copy2(parts[0],binary)
-        else:
-            run('lipo','-create',*parts,'-output',binary)
-            run('lipo',binary,'-verify_arch','x86_64','arm64')
+            parts=list(pool.map(build,['arm64','x86_64']))
+            runtimes=list(pool.map(lambda arch:node_runtime(work,arch),['arm64','x64']))
+        shutil.copyfile(runtimes[0]/'LICENSE',res/'Node-LICENSE.txt')
+        run('lipo','-create',*parts,'-output',bin_dir/'VenetsSevera')
+        run('lipo','-create',*[n/'bin/node' for n in runtimes],'-output',bin_dir/'node')
+        run('codesign','--force','--sign','-',bin_dir/'node')
         run('codesign','--force','--sign','-',folder)
         run('codesign','--verify','--deep','--strict','--all-architectures',folder)
         if app.exists():
+            info=plistlib.loads((content/'Info.plist').read_bytes())
             assert not app.is_symlink() and plistlib.loads((app/'Contents/Info.plist').read_bytes())['CFBundleIdentifier']==info['CFBundleIdentifier']
-            app.rename(Path(work)/'old.app')
+            app.rename(work/'old.app')
         folder.rename(app)
-    if smoke:return
     zip_path=release/'MapControl-macOS-universal.zip'
     run('ditto','-c','-k','--keepParent','--norsrc',app,zip_path)
     with tempfile.TemporaryDirectory(dir=checks) as dst:
         run('ditto','-x','-k',zip_path,dst)
         extracted=Path(dst)/app.name
         run('codesign','--verify','--deep','--strict','--all-architectures',extracted)
-        run('lipo','-archs',extracted/'Contents/MacOS/MapControl')
-        assert (extracted/'Contents/Resources/Контроль карты.html').read_bytes()==(stage/'index.html').read_bytes()
+        for name in ['VenetsSevera','node']:
+            run('lipo',extracted/'Contents/MacOS'/name,'-verify_arch','arm64','x86_64')
+        run(extracted/'Contents/MacOS/node','--version')
+        for name in ['Контроль карты.html','server.mjs','Как играть.txt']:
+            run('cmp',extracted/'Contents/Resources'/name,game/name)
         print('Unzipped macOS client verified',flush=True)
 
 if __name__=='__main__':
     for op in sys.argv[1:] or ['windows','mac']:
-        {'mac':mac,'windows':windows,'smoke':lambda:mac(True)}[op]()
+        {'mac':mac,'windows':windows}[op]()

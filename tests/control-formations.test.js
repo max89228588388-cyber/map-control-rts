@@ -8,7 +8,7 @@ import {initialGait} from '../src/infantry-gait.js'
 import {frame} from '../tools/duel-rooms.mjs'
 import {applyFrame} from '../src/duel-client.js'
 
-const make=()=>new ControlGame({bots:[false,false],random:()=>.1})
+const make=()=>new ControlGame({bots:[false,false],random:()=>.1,startingSupply:false})
 const run=(g,t)=>{for(let i=0;i<Math.round(t*30);i++)g.tick(1/30)}
 function place(g,team,role,z,n=COMPANY_SIZE,x=53){
   const c=g.company(team,role)
@@ -28,6 +28,8 @@ test('all four foot companies march as twenty-one. Only a rush, a retreat or a g
   for(const role of ['jaeger','grenadier','musketeer','pikeman']){
     const g=make(),a=g.muster(0,role)
     assert.equal(a.length,21)
+    assert.ok(a.every(m=>m.formation==='column'&&m.marchSpeed===MARCH_SPEED[role]*1.2))
+    assert.equal(form(g,a,'line'),'')
     assert.ok(a.every(m=>g.nav.free(m.x,m.z)&&m.marchSpeed===MARCH_SPEED[role]))
     const unit={...a[0],anim:'walk',speed:MARCH_SPEED[role]*1.15}
     assert.equal(initialGait(unit).run,0)
@@ -248,6 +250,6 @@ test('six returning companies fit in camp and replace all casualties without a s
   assert.equal(g.records[0].replaced,42)
   for(const group of g.army(0)){
     assert.equal(group.length,21)
-    assert.ok(group.every(m=>!m.retreating&&!m.guard&&!m.bayonet&&distance(g.camps[0],m)<18))
+    assert.ok(group.every(m=>m.formation==='column'&&!m.retreating&&!m.guard&&!m.bayonet&&distance(g.camps[0],m)<18))
   }
 })

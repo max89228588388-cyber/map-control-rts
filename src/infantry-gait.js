@@ -9,7 +9,7 @@ export const JOG_SPEED=1.83
 export const charging=u=>!u.retreating&&!u.guard&&(!!u.bayonet||u.type==='pikeman'&&u.task==='attack')
 // Ordinary infantry keep their walking clip even on a fast downhill stride.
 export const running=(u,velocity,threshold=JOG_SPEED)=>u.marchSpeed!=null?
-  !!(u.retreating||u.rushing||u.type==='pikeman'&&u.formation==='column'||u.variant==='grenadier'&&u.bayonet&&u.task==='attack'):
+  !!(u.retreating||u.rushing||u.onTrack||u.type==='pikeman'&&u.formation==='column'||u.variant==='grenadier'&&u.bayonet&&u.task==='attack'):
   u.type==='musketeer'&&u.rangeSquad&&!u.review&&!u.retreating&&!u.bayonet&&u.speed<=2.2?false:velocity>=threshold
 
 // A runner entering the camera's view is already mid-stride.

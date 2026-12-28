@@ -10,7 +10,7 @@ export function fieldCall(g,u,cue,automatic=false){
 export const isMusketeer=u=>u.type==='musketeer'&&!u.variant
 export const hasCavalryCalls=u=>u.variant==='hussar'||u.variant==='reiter'
 export const callsRush=u=>u.type==='pikeman'||isMusketeer(u)||u.variant==='hussar'
-export const reportsIn=u=>u.variant==='jaeger'||u.variant==='reiter'||callsRush(u)
+export const reportsIn=u=>u.variant==='jaeger'||u.variant==='grenadier'||u.variant==='reiter'||callsRush(u)
 const waiting=u=>reportsIn(u)&&u.hp>0&&u.task==='idle'&&!u.retreating&&!u.rangeAttack&&!u.rangePatrol
 
 // A volley, a melee pursuit and repeated hits within the same fight each

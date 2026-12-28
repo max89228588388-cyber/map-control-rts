@@ -20,14 +20,15 @@ export function fly(b,dt){
 
 // Elevation changes sight, never weapon reach. The same ray is used for
 // targeting, the network filter and the landscape/minimap visibility mask.
-export function seesFrom(map,q,x,z,air=false){
+export function seesFrom(map,q,x,z,air=false,smoke=false){
   const dx=x-q.x,dz=z-q.z,d2=dx*dx+dz*dz,base=contactRange(q)
   if(d2>(base+6)**2)return false
   if(d2<36)return true
   const high=q.kind==='balloon',forest=!air&&map.inForest(x,z)
-  if(high||air)return d2<=(base*(forest?FOREST.detection:1))**2
+  const concealment=forest&&!smoke?FOREST.detection:1
+  if(high||air)return d2<=(base*concealment)**2
   const a=map.groundY(q.x,q.z),b=map.groundY(x,z)
-  const limit=(base+Math.min(6,Math.max(0,a-b-.6)*1.45))*(forest?FOREST.detection:1)
+  const limit=(base+Math.min(6,Math.max(0,a-b-.6)*1.45))*concealment
   if(d2>limit*limit||buildingBetween(map.houses,q,{x,z}))return false
   const n=Math.ceil(Math.sqrt(d2)/1.9)
   const eye=a+(q.type==='hall'?5.3:1.68),slope=(b+1.45-eye)/n
@@ -52,17 +53,17 @@ export function observers(g,team){
 }
 export function spot(g,team,p){
   if(!Number.isFinite(p.x+p.z))return false
-  const air=p.kind==='balloon',sources=g.sight?.[team]
+  const air=p.kind==='balloon',sources=g.sight?.[team],smoke=p.revealedUntil>g.time
   if(sources){
-    for(const q of sources)if((q.hp>0||q.kind==='balloon')&&seesFrom(g.map,q,p.x,p.z,air))return true
+    for(const q of sources)if((q.hp>0||q.kind==='balloon')&&seesFrom(g.map,q,p.x,p.z,air,smoke))return true
     return false
   }
   // Render and network queries run between simulation ticks. Avoid
   // allocating an array of every observer for each candidate they draw.
   const camp=g.camps[team],b=g.balloons[team]
-  if(camp.hp>0&&seesFrom(g.map,camp,p.x,p.z,air)||b&&seesFrom(g.map,b,p.x,p.z,air))return true
-  for(const q of g.redoubts??[])if(q.team===team&&q.hp>0&&seesFrom(g.map,q,p.x,p.z,air))return true
-  for(const q of g.units)if(q.team===team&&q.hp>0&&!q.parentId&&!q.abandoned&&seesFrom(g.map,q,p.x,p.z,air))return true
+  if(camp.hp>0&&seesFrom(g.map,camp,p.x,p.z,air,smoke)||b&&seesFrom(g.map,b,p.x,p.z,air,smoke))return true
+  for(const q of g.redoubts??[])if(q.team===team&&q.hp>0&&seesFrom(g.map,q,p.x,p.z,air,smoke))return true
+  for(const q of g.units)if(q.team===team&&q.hp>0&&!q.parentId&&!q.abandoned&&seesFrom(g.map,q,p.x,p.z,air,smoke))return true
   return false
 }
 

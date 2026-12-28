@@ -545,7 +545,59 @@ export class Sound {
 
   // Schedule a small lookahead on the sample clock. A slow render frame or
   // a hidden tab never emits an accumulated burst of overdue notes.
-  music(){}
+  music(now,game,paused) {
+    if(!this.settings.music)return;
+    const battle=!!game && !paused && now<this.storm;
+    const chapter=game?.mission??0;
+    const key=[0,2,-2,5,-3,3][chapter];
+    const beat=battle?.247:game?.326:.364;
+    if(this.scoreAt<now-.13)this.scoreAt=now+.018;
+    while(this.scoreAt<now+.22){
+      const step=this.tick%6;
+      const bar=floor(this.tick/6), measure=bar%16;
+      const cycle=floor(bar/16);
+      const c=chords[measure];
+      const at=this.scoreAt;
+      const sparse=game&&!battle && (cycle%4===2||cycle%5===4);
+      const note=(name,midi,level,offset,pan,duration,attack)=>{
+        const open=name==='lute';
+        const base=name==='horn'?50:55;
+        this.voice(this.instruments,open?midi+key:name,at+offset,level,pan,
+          open?1:pitch(midi+key-base),duration,attack);
+      };
+      if(step===0) {
+        note('viol',c[0],.193,0,-.214,beat*6.79,.413);
+        if(!sparse || measure%2===0)
+          note('viol',c[1],.117,.076,.336,beat*6.45,.482);
+        if((bar%4===0||battle)&&!sparse)
+          note('horn',c[2],battle?.11:.069,.122,.136,beat*4.74,.312);
+      }
+      if(!sparse || measure%4===0) {
+        const pattern=arpeggios[(cycle+measure+(battle?1:0))%4];
+        const idx=pattern[step];
+        if(idx!==-1)note('lute',c[idx],(step%3?.103:.172)*(battle?.665:1),
+          .014*this.random(),-.34+.21*this.random(),0,0);
+        if(!battle || cycle%2===0) {
+          for(const [when,midi,length] of tune[measure]) {
+            if(when!==step)continue;
+            if(cycle%3===1)note('lute',midi,.241,.021,.264);
+            else note('viol',midi,.137,.037,.27,beat*(length+.32),.125);
+          }
+        }
+      }
+      if(battle) {
+        if(step===0||step===3||step===5)
+          this.voice(this.instruments,'drum',at,step===0?.34:.209,step?.23:-.17,step===5?1.49:.894);
+        if(step%3===0)note('horn',c[step===0?0:1],.141,.017,-.149,.557,.087);
+        if(step===2 || step===4)this.voice(this.instruments,'peg',at,.072,.44,.434);
+      } else if(!sparse && measure===15 && step===0) {
+        this.voice(this.instruments,'drum',at,.164,0,.74);
+      }
+      this.tick++;
+      this.scoreAt+=beat;
+    }
+  }
+
   surroundings(now,game,view) {
     // FieldAudio owns unit movement and occasional bird calls in battle.
     // Never start the campaign soundscape while field recordings load.

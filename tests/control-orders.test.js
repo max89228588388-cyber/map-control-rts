@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {ControlGame} from '../src/control.js'
 import {rng} from '../src/map.js'
-import {centre,distance} from '../src/range-tactics.js'
+import {centre,distance,frontage} from '../src/range-tactics.js'
 import {squadMarkers,miniOrderTarget,selectedRoutes} from '../src/control-markers.js'
 import {formationBar} from '../src/formation-ui.js'
 import {COLUMN,MARCH_SPEED} from '../src/control-rules.js'
@@ -10,9 +10,10 @@ import {fieldLines,fieldVoice,FieldCalls,isReport,replyCycle} from '../src/field
 import {frame} from '../tools/duel-rooms.mjs'
 import {applyFrame} from '../src/duel-client.js'
 
-const make=()=>new ControlGame({bots:[false,false],random:rng(135)})
+const make=()=>new ControlGame({startingSupply:false,bots:[false,false],random:rng(135)})
 const run=(g,sec)=>{for(let i=0;i<Math.round(sec*15);i++)g.tick(1/15)}
 function place(g,a,x,z){
+  if(a[0].formation==='column')g.form(a,null,false)
   for(const [i,u] of a.entries()){
     g.clearOrder(u)
     u.x=u.homeX=x+(i%5-2)*1.15
@@ -28,7 +29,7 @@ const form=formation=>({action:'formation',formation})
 
 test('a column reaches both waypoints at march speed before deploying in line',()=>{
   const g=make(),a=g.muster(0,'musketeer'),c=company(g,a)
-  send(g,a,form('column'))
+  assert.equal(c.formation,'column')
   send(g,a,{x:48,z:343,mode:'move'})
   send(g,a,next({x:48,z:320,mode:'move'}))
   send(g,a,next(form('line')))
@@ -119,8 +120,8 @@ test('a company waits through contest, neutralisation and capture before moving 
   assert.ok(distance(centre(a),{x:48,z:330})<1)
 })
 
-test('march, capture, attack-move and a second capture work for guns and cavalry',()=>{
-  for(const role of ['fieldgun','hussar']){
+test('march, capture, attack-move and a second capture work for infantry and cavalry',()=>{
+  for(const role of ['pikeman','hussar']){
     const g=make(),a=g.muster(0,role),c=company(g,a)
     send(g,a,{x:48,z:343});send(g,a,next(capture(g.points[0])))
     send(g,a,next({x:87,z:282,mode:'attack'}));send(g,a,next(capture(g.points[2])))
@@ -171,6 +172,7 @@ test('orphaned targets are skipped and new orders, retreat and stop clear the qu
 test('multiple companies get independent queues and separate positions inside the circle',()=>{
   const g=make(),a=g.muster(0,'jaeger'),b=g.muster(0,'musketeer'),p=g.points[0]
   const ids=[a[0].id,b[0].id]
+  send(g,a,{ids,...form('line')})
   send(g,a,{...capture(p),ids})
   send(g,a,{...next(capture(g.points[2])),ids})
   const ca=company(g,a),cb=company(g,b)
@@ -184,12 +186,15 @@ test('multiple companies get independent queues and separate positions inside th
 
 test('waypoints after a queued formation reserve space for its planned width',()=>{
   const g=make(),a=g.muster(0,'jaeger'),b=g.muster(0,'pikeman'),ids=[a[0].id,b[0].id]
+  send(g,a,{ids,...form('line')})
   send(g,a,{ids,mode:'move',x:50,z:335})
   for(const o of [form('column'),{mode:'move',x:52,z:310},form('line'),{mode:'move',x:74,z:302}])
     send(g,a,{ids,...next(o)})
   const qa=company(g,a).orders,qb=company(g,b).orders
   assert.ok(distance(qa[2],qb[2])<5)
-  assert.ok(distance(qa[4],qb[4])>23)
+  assert.equal(qa[3].formation,'skirmish')
+  assert.equal(qb[3].formation,'line')
+  assert.ok(distance(qa[4],qb[4])>(frontage(a,'skirmish')+frontage(b,'line'))/2)
   assert.ok(a.concat(b).every(u=>!u.formation))
   assert.equal(qa[4].angle,Math.atan2(22,-8))
 })
@@ -216,6 +221,7 @@ test('a route entered entirely with Shift waits for the initial formation and ca
 
 test('LAN transmits only friendly routes, including for the second player',()=>{
   const g=make(),a=g.muster(1,'jaeger'),local=make(),ids=[a[0].id]
+  send(g,a,form('line'))
   send(g,a,capture(g.points[7]));send(g,a,next(form('column')));send(g,a,next({x:360,z:60,mode:'attack'}))
   send(g,a,next(form('line')))
   const key=a[0].rangeSquad
@@ -224,7 +230,7 @@ test('LAN transmits only friendly routes, including for the second player',()=>{
   applyFrame(local,{...packet,events:[]},1)
   assert.equal(local.get(ids[0]).team,0)
   const nodes=selectedRoutes(local,ids)[0].nodes
-  assert.deepEqual(nodes.map(p=>p.point||p.formation||p.mode),[8,'column','attack','line'])
+  assert.deepEqual(nodes.map(p=>p.point||p.formation||p.mode),[8,'column','attack','skirmish'])
   assert.deepEqual(nodes[1],{mode:'formation',formation:'column'})
   place(g,a,45,361)
   assert.ok(frame(g,0).companies.some(c=>c.key===key&&!c.orders))
